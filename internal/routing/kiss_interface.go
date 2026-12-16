@@ -46,6 +46,52 @@ type KISSInterfaceConfig struct {
 	FlowControl bool   `json:"flow_control"`
 	BeaconData  string `json:"beacon_data,omitempty"`
 	BeaconSec   int    `json:"beacon_interval,omitempty"`
+
+	// Mode decides who consumes a frame that arrives on this TNC.
+	//
+	//	"" or "reticulum"  the frame is a Reticulum packet and goes to the
+	//	                   node, exactly as on every Reticulum interface.
+	//	                   This is the default and the only behaviour a row
+	//	                   had before Mode existed.
+	//	"rules"            the frame is a plain radio frame, not a Reticulum
+	//	                   packet. It is handed to the access rules as if it
+	//	                   arrived from this interface, and only a rule can
+	//	                   carry it anywhere. Nothing is injected into the
+	//	                   node, so no announce, path request or link setup is
+	//	                   ever carried on the bearer.
+	//
+	// The two are exclusive on purpose. A row that fed both would put Reticulum
+	// traffic on the bearer through the side door whenever no rule matched,
+	// which is the one thing a rules row exists to prevent.
+	Mode string `json:"mode,omitempty"`
+
+	// Callsign is the station callsign this TNC transmits as. In rules mode it
+	// is the sender of everything the interface emits, and a frame arriving
+	// without a leading callsign is attributed to it. Empty means frames carry
+	// no callsign and the rules see no From. It is not used in reticulum mode:
+	// that traffic is identified by Reticulum destinations, not by a callsign.
+	Callsign string `json:"callsign,omitempty"`
+}
+
+// KISS interface modes.
+const (
+	KISSModeReticulum = "reticulum" // default: the TNC carries Reticulum packets
+	KISSModeRules     = "rules"     // the TNC carries plain frames the access rules route
+)
+
+// ModeOrDefault returns the configured mode, with the empty string meaning
+// reticulum. Callers branch on this rather than repeating the default.
+func (c KISSInterfaceConfig) ModeOrDefault() string {
+	if c.Mode == "" {
+		return KISSModeReticulum
+	}
+	return c.Mode
+}
+
+// RulesMode reports whether frames on this TNC go to the access rules instead
+// of the node.
+func (c KISSInterfaceConfig) RulesMode() bool {
+	return c.ModeOrDefault() == KISSModeRules
 }
 
 // KISSInterface drives one TNC.

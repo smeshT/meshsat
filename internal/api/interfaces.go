@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -29,7 +30,54 @@ func (s *Server) handleGetInterfaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	statuses := s.ifaceMgr.GetAllStatus()
+	statuses = append(statuses, s.reticulumInterfaceStatuses(statuses)...)
 	writeJSON(w, http.StatusOK, statuses)
+}
+
+// reticulumInterfaceStatuses lists the Reticulum interfaces that are not
+// gateway channels, so an access rule can name them.
+//
+// A rule forwards to an interface id, and the rule editor offers the ids this
+// endpoint returns. A KISS row in rules mode is a bearer the rules route onto,
+// but it lives in the Reticulum registry and had no row here, so it could not
+// be selected at all. Every registry interface that is not already a gateway
+// channel is listed with its registry type as the channel type, which makes
+// the editor render "kiss_0 (kiss)" beside "aprs_0 (aprs)".
+//
+// Already-listed ids are skipped: a name belongs to one interface, and the
+// gateway channel's own status carries the transforms and device binding that
+// a registry entry does not have. [MESHSAT-1901]
+func (s *Server) reticulumInterfaceStatuses(already []engine.InterfaceStatus) []engine.InterfaceStatus {
+	if s.ifaceRegistry == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(already))
+	for _, st := range already {
+		seen[st.ID] = struct{}{}
+	}
+	var out []engine.InterfaceStatus
+	for _, ri := range s.ifaceRegistry.All() {
+		if ri == nil {
+			continue
+		}
+		id := ri.ID()
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		state := engine.StateOffline
+		if ri.IsOnline() {
+			state = engine.StateOnline
+		}
+		out = append(out, engine.InterfaceStatus{
+			ID:          id,
+			ChannelType: string(ri.Type()),
+			Label:       id,
+			Enabled:     true,
+			State:       state,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // @Summary Get interface

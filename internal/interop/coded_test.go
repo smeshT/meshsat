@@ -29,6 +29,7 @@ func (s *nodeSink) InjectReticulumPacket(p []byte, iface string) {
 }
 func (s *nodeSink) RegisterPacketSender(string, func(context.Context, []byte) error) {}
 func (s *nodeSink) UnregisterPacketSender(string)                                    {}
+func (s *nodeSink) InjectRadioFrame([]byte, string, string)                          {}
 
 // A kit on its workspace's private network [MESHSAT-1722], against stock
 // Python RNS: "island" is a transport node that requires a network name and

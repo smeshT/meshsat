@@ -189,12 +189,18 @@ type fakeSink struct {
 	mu      sync.Mutex
 	senders map[string]bool
 	packets []string
+	frames  []string // InjectRadioFrame, iface/callsign:frame
 }
 
 func (f *fakeSink) InjectReticulumPacket(p []byte, iface string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.packets = append(f.packets, iface+":"+string(p))
+}
+func (f *fakeSink) InjectRadioFrame(frame []byte, iface, callsign string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.frames = append(f.frames, iface+"/"+callsign+":"+string(frame))
 }
 func (f *fakeSink) RegisterPacketSender(id string, fn func(ctx context.Context, data []byte) error) {
 	f.mu.Lock()

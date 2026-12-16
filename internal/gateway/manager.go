@@ -15,6 +15,7 @@ import (
 	"meshsat/internal/certpin"
 	"meshsat/internal/channel"
 	"meshsat/internal/database"
+	"meshsat/internal/routing"
 	"meshsat/internal/selfpos"
 	"meshsat/internal/transport"
 )
@@ -1369,6 +1370,27 @@ func (m *Manager) ResolveGatewayInterface(gwType string) string {
 		}
 	}
 	return ""
+}
+
+// AttachRadioInterface registers a Reticulum interface that carries plain
+// station frames (a rules-mode KISS row) as a delivery target, so a rule can
+// forward to it by interface id.
+//
+// The interface owns its connection and keeps it: this only makes the delivery
+// worker able to address it. The gateway is not started, has no receiver, and
+// is never reported through Gateways() as a running gateway of its own — it is
+// a seam, not a second owner of the TNC. [MESHSAT-1901]
+func (m *Manager) AttachRadioInterface(id, callsign string, iface *routing.ReticulumInterface) {
+	if id == "" || iface == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.runningByIface[id]; exists {
+		// A real gateway already answers for this id. Leave it alone.
+		return
+	}
+	m.runningByIface[id] = NewRadioGateway(id, callsign, iface)
 }
 
 // StartInterfaceGateway starts a gateway for an interface, using its channel_type and config.

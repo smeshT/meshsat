@@ -1106,6 +1106,119 @@ func (p *Processor) InjectReticulumPacket(packet []byte, sourceIface string) {
 	p.handleRoutingPacket(transport.MeshEvent{}, packet, sourceIface)
 }
 
+// ParsedRadioFrame is what a station frame on a rules-mode KISS interface says.
+// The frame is "<sender> <addressee> <text>" as the operator writes it; the
+// fields are also left in Text untouched, because the rules match on what was
+// sent and an operator reading a message must see the frame it came from.
+type ParsedRadioFrame struct {
+	Sender    string // leading callsign as written, empty if the frame has none
+	Addressee string // second field, empty if the frame is a single word
+	Text      string // the frame as received
+}
+
+// ParseRadioFrame splits a station frame into its leading callsign and
+// addressee. A frame with no space has neither. Nothing is removed from Text.
+//
+// fallback is the interface's configured callsign: a frame that arrives with no
+// leading callsign, or with one identical to fallback, is from the station
+// itself. A frame carrying some other callsign is from that station and is not
+// attributed to fallback, so an operator can tell what he sent from what he
+// received. [MESHSAT-1901]
+func ParseRadioFrame(frame []byte, fallback string) ParsedRadioFrame {
+	p := ParsedRadioFrame{Text: string(frame)}
+	trimmed := strings.TrimSpace(p.Text)
+	if trimmed == "" {
+		p.Sender = fallback
+		return p
+	}
+	first, rest, found := strings.Cut(trimmed, " ")
+	if !found {
+		// One field: no addressee. It is a callsign only if it reads like one.
+		if validFrameCallsign(first) {
+			p.Sender = first
+		} else {
+			p.Sender = fallback
+		}
+		return p
+	}
+	if validFrameCallsign(first) {
+		p.Sender = first
+		if second, _, ok := strings.Cut(rest, " "); ok {
+			p.Addressee = second
+		} else {
+			p.Addressee = strings.TrimSpace(rest)
+		}
+	} else {
+		// The frame does not open with a callsign, so it is not one of ours
+		// addressed to someone; it is text this station sent.
+		p.Sender = fallback
+	}
+	return p
+}
+
+// validFrameCallsign reports whether tok could be a callsign on a station
+// frame: letters and digits with an optional tactical suffix, no punctuation
+// that a message body would start with.
+func validFrameCallsign(tok string) bool {
+	if tok == "" || len(tok) > 16 {
+		return false
+	}
+	digits := 0
+	for _, r := range tok {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '-':
+		default:
+			return false
+		}
+	}
+	// A callsign has at least one letter and one digit in practice; a bare
+	// number is a message, not a station.
+	return digits > 0 && digits < len(tok)
+}
+
+// InjectRadioFrame feeds a frame from a rules-mode KISS interface to the access
+// rules. It is the counterpart of InjectReticulumPacket for a bearer that
+// carries station frames rather than a Reticulum segment: the frame is parsed
+// for its sender, attributed to callsign when it carries none, and dispatched
+// from that interface. Nothing enters the node, so a bridge with no rule
+// crosses nothing and no announce, path request or link setup is transmitted.
+// [MESHSAT-1901]
+func (p *Processor) InjectRadioFrame(frame []byte, sourceIface, callsign string) {
+	if p == nil || len(frame) == 0 || sourceIface == "" {
+		return
+	}
+	if p.dispatcher == nil {
+		log.Warn().Str("iface", sourceIface).Msg("radio frame: no dispatcher, frame dropped")
+		return
+	}
+	parsed := ParseRadioFrame(frame, callsign)
+	routeMsg := rules.RouteMessage{
+		Text:      parsed.Text,
+		From:      parsed.Sender,
+		Channel:   0, // a station frame has no mesh channel; the source is the interface
+		PortNum:   1, // plain text: the frame has no port concept of its own
+		RawData:   frame,
+		Addressee: parsed.Addressee,
+	}
+	if n := p.dispatcher.DispatchAccess(sourceIface, routeMsg, frame); n > 0 {
+		log.Info().
+			Str("iface", sourceIface).
+			Str("from", parsed.Sender).
+			Str("addressee", parsed.Addressee).
+			Int("queued", n).
+			Msg("radio frame: carried by a rule")
+		return
+	}
+	log.Debug().
+		Str("iface", sourceIface).
+		Str("from", parsed.Sender).
+		Msg("radio frame: no rule carried it")
+}
+
 // FreeRoutingInterfaces lists the interfaces BroadcastRoutingPacket reaches:
 // every registered packet sender that is not paid, plus the mesh when it has
 // no sender of its own. Sorted. [MESHSAT-778]

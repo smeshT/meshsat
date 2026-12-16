@@ -1514,6 +1514,27 @@ func main() {
 		}
 	}
 
+	// A KISS row in rules mode is a delivery target as well as a bearer: a rule
+	// forwards to it by interface id, and the delivery worker sends through a
+	// gateway. Attach one per such row so the lookup finds it. The row keeps
+	// owning the connection; the gateway only asks it to send. [MESHSAT-1901]
+	if ifaceReg != nil && dynIfaces != nil {
+		for _, st := range dynIfaces.List() {
+			if st.Type != routing.DynTypeKISS {
+				continue
+			}
+			var kc routing.KISSInterfaceConfig
+			if err := json.Unmarshal(st.Config, &kc); err != nil || !kc.RulesMode() {
+				continue
+			}
+			if ri := ifaceReg.Get(st.ID); ri != nil {
+				gwMgr.AttachRadioInterface(st.ID, kc.Callsign, ri)
+				log.Info().Str("iface", st.ID).Str("callsign", kc.Callsign).
+					Msg("ifacemgr: rules-mode KISS row attached as a delivery target")
+			}
+		}
+	}
+
 	// Dispatcher — structured delivery fan-out (v0.3.0 access rules)
 	dispatcher := engine.NewDispatcher(db, registry, gwMgr, mesh)
 	dispatcher.SetEmitter(proc.Emit)

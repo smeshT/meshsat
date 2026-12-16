@@ -43,6 +43,12 @@ type PacketSink interface {
 	InjectReticulumPacket(packet []byte, sourceIface string)
 	RegisterPacketSender(ifaceID string, fn func(ctx context.Context, data []byte) error)
 	UnregisterPacketSender(ifaceID string)
+	// InjectRadioFrame hands a frame that is not a Reticulum packet to the
+	// access rules as if it arrived from sourceIface. Only a rule carries it
+	// anywhere; nothing is put into the node. Used by a KISS row in rules
+	// mode, where the bearer carries station frames and not a Reticulum
+	// segment. [MESHSAT-1901]
+	InjectRadioFrame(frame []byte, sourceIface, callsign string)
 }
 
 // dynIface is what every managed instance exposes to the manager.
@@ -204,6 +210,22 @@ func ValidateDynConfig(ifType string, raw json.RawMessage) (json.RawMessage, err
 		}
 		if c.Port == "" {
 			return nil, fmt.Errorf("kiss: port required (/dev/... or tcp://host:port)")
+		}
+		c.Mode = strings.TrimSpace(c.Mode)
+		c.Callsign = strings.TrimSpace(c.Callsign)
+		switch c.ModeOrDefault() {
+		case KISSModeReticulum, KISSModeRules:
+		default:
+			return nil, fmt.Errorf("kiss: mode is %q or %q", KISSModeReticulum, KISSModeRules)
+		}
+		if c.RulesMode() && c.Callsign == "" {
+			// A rules row is a station: it transmits as someone, and a frame
+			// arriving back is attributed to someone. Without a callsign the
+			// rule author cannot write a rule that matches either direction.
+			return nil, fmt.Errorf("kiss: mode %q needs a callsign to transmit as", KISSModeRules)
+		}
+		if c.Callsign != "" && !validCallsign(c.Callsign) {
+			return nil, fmt.Errorf("kiss: callsign %q is not letters and digits", c.Callsign)
 		}
 		return json.Marshal(c)
 	case DynTypeTCPRNS:
@@ -519,6 +541,20 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 			sink.InjectReticulumPacket(packet, row.ID)
 		}
 	}
+	if row.Type == DynTypeKISS {
+		// A rules row's frames are station frames, so they must not reach the
+		// node. The branch is made here, once, from the row's own config: one
+		// frame, one consumer. [MESHSAT-1901]
+		var kc KISSInterfaceConfig
+		if err := json.Unmarshal([]byte(row.Config), &kc); err == nil && kc.RulesMode() {
+			kissID, kissCS := row.ID, kc.Callsign
+			cb = func(frame []byte) {
+				if sink != nil {
+					sink.InjectRadioFrame(frame, kissID, kissCS)
+				}
+			}
+		}
+	}
 	switch row.Type {
 	case DynTypeRNode:
 		var c RNodeInterfaceConfig
@@ -745,4 +781,26 @@ func keepTCPRNSPassphrase(stored, next json.RawMessage) json.RawMessage {
 		return next
 	}
 	return out
+}
+
+// validCallsign reports whether sig is letters and digits only, which is what a
+// KISS frame's leading field can carry without a separator of its own. The
+// frame is "<sender> <addressee> <text>", so a callsign containing a space
+// would make the first field ambiguous. Uppercase is not required: the callsign
+// is stored and matched as written. [MESHSAT-1901]
+func validCallsign(sig string) bool {
+	if sig == "" || len(sig) > 16 {
+		return false
+	}
+	for _, r := range sig {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case r == '-': // tactical suffixes: KJ5FQT-7
+		default:
+			return false
+		}
+	}
+	return true
 }

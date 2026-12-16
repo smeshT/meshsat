@@ -22,6 +22,10 @@ type RouteMessage struct {
 	RawData []byte   // original payload
 	Visited []string // visited interface IDs for loop prevention
 	Plain   bool     // text already in the clear: skip the source interface's ingress transforms [MESHSAT-962]
+	// Addressee is the field after the sender on a station frame, as a rules-mode
+	// KISS interface receives it ("<sender> <addressee> <text>"). Rules match it
+	// with the addressees filter. Empty on every other bearer. [MESHSAT-1901]
+	Addressee string
 	// Omitted names what the source message carried that the text does not
 	// (a voice note or a photo in its LXMF fields): every delivery the rules
 	// make of the text records it as the row's reason, since no bearer the
@@ -35,6 +39,14 @@ type AccessFilters struct {
 	Channels string `json:"channels"` // JSON array string: "[1,2]"
 	Nodes    string `json:"nodes"`    // JSON array string: "[\"!abc\"]"
 	Portnums string `json:"portnums"` // JSON array string: "[1,67]"
+	// Addressees matches RouteMessage.Addressee, the field after the sender on a
+	// station frame: JSON array string: "[\"KF0YRY\"]". It exists because
+	// Keyword is a substring test over the whole text, so a keyword rule for a
+	// callsign also fires on that callsign appearing inside the message body.
+	// A rule that says "only what is addressed to me" needs this field.
+	// Matching ignores case, since an operator writes a callsign either way.
+	// [MESHSAT-1901]
+	Addressees string `json:"addressees"`
 }
 
 // AccessMatchResult holds a matched access rule and resolved forwarding target.
@@ -278,6 +290,24 @@ func (e *AccessEvaluator) matchFilters(rule database.AccessRule, msg RouteMessag
 			found := false
 			for _, n := range nodes {
 				if n == msg.From {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+	}
+
+	// Addressee filter. Case-insensitive: a callsign is written either way and
+	// a rule author should not have to guess which case the frame carried.
+	if filters.Addressees != "" && filters.Addressees != "[]" {
+		var addressees []string
+		if err := json.Unmarshal([]byte(filters.Addressees), &addressees); err == nil && len(addressees) > 0 {
+			found := false
+			for _, a := range addressees {
+				if strings.EqualFold(a, msg.Addressee) {
 					found = true
 					break
 				}

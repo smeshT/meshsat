@@ -162,6 +162,7 @@ func (s *recSink) UnregisterPacketSender(id string) {
 	delete(s.senders, id)
 	s.mu.Unlock()
 }
+func (s *recSink) InjectRadioFrame([]byte, string, string) {}
 
 // meshTap is mesh_0 in the registry: it records what the node puts on it.
 type meshTap struct {
