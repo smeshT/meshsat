@@ -39,34 +39,41 @@ func newTestRadio(callsign string, rec *recorder) (*RadioGateway, *routing.Retic
 	return NewRadioGateway("kiss_0", callsign, ri), ri
 }
 
-// A forward with a destination is "<callsign> <addressee> <text>", which is the
-// frame the receiving bridge parses back into sender, addressee and text.
-func TestRadioGatewayForwardWritesCallsignAddresseeText(t *testing.T) {
+// The sender writes the whole line and the station transmits it as written.
+// A line the operator typed is "<token> <sender> <addressee> <text>": the
+// station neither puts its own callsign in front of it nor inserts a
+// destination. Doing either shifted every field, so the station reading the
+// frame back took the transmitting station's callsign as the sender and the
+// bridge token as the addressee. [MESHSAT-1901]
+func TestRadioGatewaySendsTheLineAsWritten(t *testing.T) {
 	rec := &recorder{}
-	gw, _ := newTestRadio("kj5fqt", rec)
+	gw, _ := newTestRadio("nocall", rec)
 
+	line := "[[Otero_HF]] kj5fqt kf0yry hello"
+	if err := gw.Forward(context.Background(), &transport.MeshMessage{DecodedText: line}); err != nil {
+		t.Fatalf("Forward: %v", err)
+	}
+	if got := rec.last(); got != line {
+		t.Fatalf("frame = %q, want it byte for byte as written %q", got, line)
+	}
+}
+
+// A destination on the message does not put anything in front of the line
+// either: the addressee is a field the sender typed, not something the
+// station inserts.
+func TestRadioGatewayIgnoresDestinationOnTheLine(t *testing.T) {
+	rec := &recorder{}
+	gw, _ := newTestRadio("nocall", rec)
+
+	line := "[[Otero_HF]] kj5fqt kf0yry hello"
 	if err := gw.Forward(context.Background(), &transport.MeshMessage{
-		DecodedText: "hello",
+		DecodedText: line,
 		Destination: "kf0yry",
 	}); err != nil {
 		t.Fatalf("Forward: %v", err)
 	}
-	if got, want := rec.last(), "kj5fqt kf0yry hello"; got != want {
-		t.Fatalf("frame = %q, want %q", got, want)
-	}
-}
-
-// Without a destination the frame is "<callsign> <text>": the bearer has no
-// broadcast concept, so no addressee is invented.
-func TestRadioGatewayForwardWithoutDestination(t *testing.T) {
-	rec := &recorder{}
-	gw, _ := newTestRadio("kj5fqt", rec)
-
-	if err := gw.Forward(context.Background(), &transport.MeshMessage{DecodedText: "hello"}); err != nil {
-		t.Fatalf("Forward: %v", err)
-	}
-	if got, want := rec.last(), "kj5fqt hello"; got != want {
-		t.Fatalf("frame = %q, want %q", got, want)
+	if got := rec.last(); got != line {
+		t.Fatalf("frame = %q, want %q", got, line)
 	}
 }
 

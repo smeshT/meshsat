@@ -79,19 +79,15 @@ func (g *RadioGateway) Forward(ctx context.Context, msg *transport.MeshMessage) 
 		return fmt.Errorf("radio %s: empty text, nothing to transmit", g.id)
 	}
 
+	// The sender wrote the whole line: the bridge transmits it as written and
+	// adds nothing. A station frame is "<token> <sender> <addressee> <text>"
+	// typed by an operator, the way a ham writes a line on the air, so the
+	// station does not put its own callsign in front of someone else's and
+	// does not insert a destination it was not told. Prepending here put the
+	// transmitting station's callsign where the parser reading the frame back
+	// expects the sender, and made every reply address the wrong station.
+	// [MESHSAT-1901]
 	frame := text
-	if g.callsign != "" {
-		frame = g.callsign + " " + text
-	}
-	if dest := msg.Destination; dest != "" {
-		// Destination is the addressee. Insert it after the sender so the
-		// receiving station's addressees filter can match it.
-		if g.callsign != "" {
-			frame = g.callsign + " " + dest + " " + text
-		} else {
-			frame = dest + " " + text
-		}
-	}
 
 	if err := g.iface.Send(ctx, []byte(frame)); err != nil {
 		return fmt.Errorf("radio %s: %w", g.id, err)
