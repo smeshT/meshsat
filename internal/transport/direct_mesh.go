@@ -484,6 +484,25 @@ func (t *DirectMeshTransport) connectLocked(ctx context.Context) error {
 		}
 	}
 
+	// A remembered port is retried for the life of the process, and the scan
+	// above is not the only way one arrives here: an explicit port, a port the
+	// supervisor assigned once, or a config saved when the device was a
+	// Meshtastic radio all reopen a literal path without asking anyone.
+	//
+	// The guard has to be asked here as well, or a device excluded after it was
+	// claimed keeps being opened and reset: the exclusion stops the scan and
+	// revokes the claim, and this loop then carries on alone. The HF modem's
+	// control line is the live case — a CH340 on 1a86:7523 is in the Meshtastic
+	// table, so the retry opens it every fifteen seconds and the modem loses
+	// the device each time. Refusing here is a reported reason, not a silent
+	// skip, so an operator sees why mesh_0 is idle. [MESHSAT-1902]
+	if !IsMeshBLE(portPath) && !IsMeshTCP(portPath) {
+		if owner := PortOwner(portPath); owner != "" && owner != string(RoleMeshtastic) {
+			t.lastConnectErr = fmt.Sprintf("port %s belongs to %s", portPath, owner)
+			return fmt.Errorf("port %s belongs to %s: not opening it", portPath, owner)
+		}
+	}
+
 	var sp meshStream
 	if IsMeshBLE(portPath) {
 		// A Meshtastic node over Bluetooth LE, adopted in the app as on

@@ -230,6 +230,27 @@ func (s *DeviceSupervisor) ExcludePort(path string) {
 	// Also reserve it process-wide: the package-level scanners and probes
 	// have no supervisor to ask. [MESHSAT-1265]
 	ReservePort(path, PortOwnerExcluded)
+
+	// An exclusion recorded after the port was already claimed has to take the
+	// claim back. Otherwise the exclusion only guards the next scan and the
+	// current holder keeps the device: it holds an open descriptor and keeps
+	// resetting it. The HF modem's control line is the live case — a CH340
+	// (1a86:7523) is in the Meshtastic table, so the auto-detect claims it
+	// within one scan of boot, and the operator's KISS row excludes it a
+	// moment later when the row loads. Releasing here closes the transport's
+	// handle through its port-lost callback. [MESHSAT-1902]
+	if role := s.registry.GetPortRole(path); role != RoleNone {
+		// Remove also drops the registry's own reservation, so the exclusion's
+		// ReservePort above is re-applied after it: the port must stay
+		// excluded to every scanner, which is the whole point.
+		s.registry.ReleasePort(path)
+		s.registry.Remove(path)
+		ReservePort(path, PortOwnerExcluded)
+		s.notifyPortLost(role, path)
+		log.Info().Str("port", path).Str("role", string(role)).
+			Msg("device-supervisor: port excluded, the claim it held was released")
+	}
+
 	log.Info().Str("port", path).Msg("device-supervisor: port excluded from scanning and probing")
 }
 
