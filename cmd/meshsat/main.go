@@ -1098,6 +1098,16 @@ func main() {
 	// Hub; they belong to the Reticulum node alone. [MESHSAT-1722]
 	codedIfaces := routing.NewCodedIfaces()
 	dynIfaces := routing.NewIfaceManager(routing.IfaceManagerConfig{
+		// An ax25 row that rides the gateway's TNC link resolves the gateway
+		// per send, so a gateway recreated by PUT /api/gateways/aprs is
+		// picked up without restarting the interface. [MESHSAT-403]
+		APRSGateway: func() routing.APRSGatewayLink {
+			agw := gwMgr.GetAPRSGateway()
+			if agw == nil {
+				return nil
+			}
+			return agw
+		},
 		DB:         db,
 		Registry:   ifaceReg,
 		Coded:      codedIfaces,

@@ -1437,7 +1437,11 @@ const dynPorts = ref([])
 const dynError = ref('')
 const dynFormOpen = ref(false)
 const dynEditingId = ref('')
-const dynTypeLabels = { rnode: 'RNode LoRa', udp: 'UDP (IP mesh)', auto: 'AutoInterface (LAN)', kiss: 'KISS TNC' }
+const dynTypeLabels = { rnode: 'RNode LoRa', udp: 'UDP (IP mesh)', auto: 'AutoInterface (LAN)', kiss: 'KISS TNC', ax25: 'AX.25 / APRS (packet radio)' }
+// Offered in this order. ax25 is last because it is the one type that needs a
+// running TNC: a kiss row talks to a TNC too, but speaks Reticulum at it,
+// while this one speaks AX.25 and is how a radio carries APRS.
+const dynTypeOrder = ['rnode', 'udp', 'auto', 'kiss', 'ax25']
 function emptyDynForm(type = 'rnode') {
   return {
     type,
@@ -1447,7 +1451,11 @@ function emptyDynForm(type = 'rnode') {
     udp: { device: '', listen_addr: '0.0.0.0:4242', forward_addr: '' },
     auto: { group_id: 'reticulum', devices: 'eth0' },
     kiss: { port: '', baud: 115200, preamble_ms: 350, txtail_ms: 20, persistence: 64, slottime_ms: 20, flow_control: false,
-      mode: 'reticulum', callsign: '', reserve_port: '' }
+      mode: 'reticulum', callsign: '', reserve_port: '' },
+    // A KISS TNC carrying AX.25: the radio's own packet interface, which is
+    // what APRS rides on. Own socket by default; 'gateway' shares the APRS
+    // gateway's single TNC link when the TNC has one handle.
+    ax25: { kiss_addr: 'tcp://127.0.0.1:8001', callsign: '', dest_call: 'APRS', gateway_link: false }
   }
 }
 const dynForm = ref(emptyDynForm())
@@ -1480,6 +1488,9 @@ function openDynForm(iface) {
     Object.assign(f.udp, { device: c.device || '', listen_addr: c.listen_addr || '', forward_addr: c.forward_addr || '' })
   } else if (iface.type === 'auto') {
     Object.assign(f.auto, { group_id: c.group_id || 'reticulum', devices: (c.devices || []).join(', ') })
+  } else if (iface.type === 'ax25') {
+    Object.assign(f.ax25, { kiss_addr: c.kiss_addr || '', callsign: c.callsign || '', dest_call: c.dest_call || 'APRS',
+      gateway_link: c.kiss_addr === 'gateway' })
   } else if (iface.type === 'kiss') {
     Object.assign(f.kiss, { port: c.port || '', baud: c.baud || 115200, preamble_ms: c.preamble_ms || 350, txtail_ms: c.txtail_ms || 20,
       persistence: c.persistence || 64, slottime_ms: c.slottime_ms || 20, flow_control: !!c.flow_control,
@@ -1503,6 +1514,16 @@ function dynConfigFromForm() {
   }
   if (f.type === 'udp') return { device: f.udp.device || '', listen_addr: f.udp.listen_addr || '', forward_addr: f.udp.forward_addr || '' }
   if (f.type === 'auto') return { group_id: f.auto.group_id || 'reticulum', devices: String(f.auto.devices || '').split(',').map(x => x.trim()).filter(Boolean) }
+  if (f.type === 'ax25') {
+    const a = f.ax25
+    return {
+      // 'gateway' makes the row ride the APRS gateway's own TNC link, which a
+      // serial TNC needs because it has one file handle. [MESHSAT-821]
+      kiss_addr: a.gateway_link ? 'gateway' : String(a.kiss_addr || '').trim(),
+      callsign: String(a.callsign || '').trim().toUpperCase(),
+      dest_call: String(a.dest_call || '').trim().toUpperCase()
+    }
+  }
   const k = f.kiss
   return { port: k.port, baud: Number(k.baud), preamble_ms: Number(k.preamble_ms), txtail_ms: Number(k.txtail_ms),
     persistence: Number(k.persistence), slottime_ms: Number(k.slottime_ms), flow_control: !!k.flow_control,
@@ -3334,7 +3355,7 @@ onUnmounted(() => {
               <div>
                 <label for="set-dynform-type" class="text-[10px] text-gray-500 block mb-1">Type</label>
                 <select id="set-dynform-type" v-model="dynForm.type" :disabled="!!dynEditingId" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 disabled:opacity-60">
-                  <option v-for="(label, t) in dynTypeLabels" :key="t" :value="t">{{ label }}</option>
+                  <option v-for="t in dynTypeOrder" :key="t" :value="t">{{ dynTypeLabels[t] }}</option>
                 </select>
               </div>
               <label class="flex items-end gap-2 pb-1 text-xs text-gray-300"><input type="checkbox" v-model="dynForm.enabled"> Enabled</label>
@@ -3421,6 +3442,35 @@ onUnmounted(() => {
               </div>
               <label class="flex items-center gap-2 text-xs text-gray-300"><input type="checkbox" v-model="dynForm.kiss.flow_control"> Flow control (TNC sends READY)</label>
               <span class="text-[9px] text-gray-600 block">Raw Reticulum packets as KISS data frames, no AX.25. A Mercury HF modem listens on tcp://host:8100.</span>
+            </template>
+
+            <!-- AX.25 over a KISS TNC: the radio's own packet interface, which
+                 is what APRS rides on. Distinct from a kiss row above, which
+                 puts Reticulum into KISS frames and cannot talk to a TNC
+                 running packet radio. -->
+            <template v-if="dynForm.type === 'ax25'">
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="set-dynform-ax25-callsign" class="text-[10px] text-gray-500 block mb-1">Callsign (SSID allowed)</label>
+                  <input id="set-dynform-ax25-callsign" type="text" v-model="dynForm.ax25.callsign" placeholder="KJ5FQT-1" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono uppercase placeholder-gray-600">
+                  <span class="text-[9px] text-gray-600 block">Source address of every frame this interface sends. The TNC's own MYCALL may differ.</span>
+                </div>
+                <div>
+                  <label for="set-dynform-ax25-dest" class="text-[10px] text-gray-500 block mb-1">Destination (optional)</label>
+                  <input id="set-dynform-ax25-dest" type="text" v-model="dynForm.ax25.dest_call" placeholder="APRS" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono uppercase placeholder-gray-600">
+                  <span class="text-[9px] text-gray-600 block">APRS is the usual destination for position and message traffic.</span>
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-gray-300">
+                <input type="checkbox" v-model="dynForm.ax25.gateway_link"> Ride the APRS gateway's TNC link
+              </label>
+              <div v-if="!dynForm.ax25.gateway_link">
+                <label for="set-dynform-ax25-kiss" class="text-[10px] text-gray-500 block mb-1">KISS address</label>
+                <input id="set-dynform-ax25-kiss" type="text" v-model="dynForm.ax25.kiss_addr" placeholder="tcp://127.0.0.1:8001" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono placeholder-gray-600">
+                <span class="text-[9px] text-gray-600 block">Dire Wolf's KISS TCP port. 8001 is its default single-channel port, 8000 is the AGW port beside it.</span>
+              </div>
+              <span v-else class="text-[9px] text-gray-600 block">Shares the APRS gateway's own TNC connection, which a serial TNC needs because it has a single file handle. Configure the gateway first.</span>
+              <span class="text-[9px] text-gray-600 block">AX.25 UI frames built here, not Reticulum packets. This is how APRS is carried on the air.</span>
             </template>
 
             <div class="flex items-center gap-2 pt-1">

@@ -33,10 +33,41 @@ const (
 	// is tcp_rns_0, MeshSat Android's link id; the name keeps it clear of the
 	// static tcp_0.
 	DynTypeTCPRNS = "tcp_rns"
+	// DynTypeAX25 is an AX.25 packet interface on a KISS TNC, which is how a
+	// radio carries APRS. It is a separate type from DynTypeKISS because the
+	// two speak different things on the same socket: a kiss row puts Reticulum
+	// packets into KISS frames, and an ax25 row puts AX.25 UI frames built
+	// with its own source and destination callsigns. A KISS row pointed at a
+	// TNC running packet radio therefore does not work, and never did — the
+	// TNC has no Reticulum peer to hand the frame to.
+	DynTypeAX25 = "ax25"
 )
 
 // DynTypes lists the types the manager knows, in UI order.
-var DynTypes = []string{DynTypeRNode, DynTypeUDP, DynTypeAuto, DynTypeKISS, DynTypeTCPRNS}
+var DynTypes = []string{DynTypeRNode, DynTypeUDP, DynTypeAuto, DynTypeKISS, DynTypeTCPRNS, DynTypeAX25}
+
+// APRSGatewayLink is what an ax25 row needs from the APRS gateway: one KISS
+// link it can send on. The gateway package's APRSGateway satisfies it, and
+// the manager takes it structurally so routing does not import gateway.
+type APRSGatewayLink interface {
+	KISSSendFrame(payload []byte) error
+}
+
+// FrameSource is the receive side of the same link, kept separate because a
+// nil gateway has to be reported as nil and not as a typed nil interface.
+type FrameSource interface {
+	SubscribeFrames() (<-chan []byte, func())
+}
+
+// SubscribeGatewayFrames subscribes an ax25 row to the gateway's decoded
+// frames, or reports nil when the value in hand cannot do it.
+func SubscribeGatewayFrames(g any) (<-chan []byte, func()) {
+	src, ok := g.(FrameSource)
+	if !ok {
+		return nil, nil
+	}
+	return src.SubscribeFrames()
+}
 
 // PacketSink is the processor side the manager plugs interfaces into.
 type PacketSink interface {
@@ -65,6 +96,15 @@ type IfaceManagerConfig struct {
 	Registry   *InterfaceRegistry
 	Sink       PacketSink
 	BLEAdapter string
+	// APRSGateway resolves the running APRS gateway, or nil when there is
+	// none. An ax25 row that rides the gateway's TNC link asks for it on
+	// every send, because the gateway is recreated by
+	// PUT /api/gateways/aprs and a captured pointer would outlive its
+	// target. [MESHSAT-403, MESHSAT-514]
+	//
+	// Declared structurally: the gateway package imports this one, so naming
+	// its type here would be an import cycle.
+	APRSGateway func() APRSGatewayLink
 	// OnRNodeSupervised is called for an RNode instance whose port is
 	// "auto": main.go arms the device supervisor's RNode probe and routes
 	// port found/lost callbacks to it. Nil disables auto ports.
@@ -201,6 +241,36 @@ func ValidateDynConfig(ifType string, raw json.RawMessage) (json.RawMessage, err
 			if d == "wlan0" {
 				return nil, fmt.Errorf("auto: wlan0 is the management path and may not carry a Reticulum interface")
 			}
+		}
+		return json.Marshal(c)
+	case DynTypeAX25:
+		var c AX25InterfaceConfig
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return nil, fmt.Errorf("ax25 config: %w", err)
+		}
+		c.KISSAddr = strings.TrimSpace(c.KISSAddr)
+		c.Callsign = strings.TrimSpace(c.Callsign)
+		c.DestCall = strings.TrimSpace(c.DestCall)
+		if c.KISSAddr == "" {
+			return nil, fmt.Errorf("ax25: kiss address required (tcp://host:port, or %q to ride the APRS gateway's TNC link)", KISSAddrGateway)
+		}
+		if c.KISSAddr != KISSAddrGateway {
+			if !strings.HasPrefix(strings.ToLower(c.KISSAddr), "tcp://") &&
+				!strings.Contains(c.KISSAddr, ":") {
+				return nil, fmt.Errorf("ax25: kiss address %q is neither tcp://host:port nor %q", c.KISSAddr, KISSAddrGateway)
+			}
+		}
+		// The interface transmits as someone: an AX.25 UI frame carries a
+		// source address in every packet, so a row without a callsign has
+		// nothing to put there and the TNC would send an empty address.
+		if c.Callsign == "" {
+			return nil, fmt.Errorf("ax25: callsign required, it is the source address of every frame")
+		}
+		if !validCallsign(strings.SplitN(c.Callsign, "-", 2)[0]) {
+			return nil, fmt.Errorf("ax25: callsign %q is not letters and digits", c.Callsign)
+		}
+		if c.DestCall != "" && !validCallsign(strings.SplitN(c.DestCall, "-", 2)[0]) {
+			return nil, fmt.Errorf("ax25: destination %q is not letters and digits", c.DestCall)
 		}
 		return json.Marshal(c)
 	case DynTypeKISS:
@@ -630,6 +700,36 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 			return client, reticulum.IfaceTCP, TCPRNSHWMTU, c.Summary(), nil
 		}
 		return NewTCPRNSClient(row.ID, c, m.cfg.ClientCert, cb), reticulum.IfaceTCP, TCPRNSHWMTU, c.Summary(), nil
+	case DynTypeAX25:
+		var c AX25InterfaceConfig
+		if err := json.Unmarshal([]byte(row.Config), &c); err != nil {
+			return nil, "", 0, "", err
+		}
+		c.Name = row.ID
+		ax := NewAX25Interface(c, cb)
+		// A row that rides the gateway's TNC link resolves the gateway on
+		// every send and every reconnect: the gateway is recreated by
+		// PUT /api/gateways/aprs, and a pointer captured now would outlive
+		// its target. [MESHSAT-403, MESHSAT-514]
+		if m.cfg.APRSGateway != nil {
+			resolve := m.cfg.APRSGateway
+			ax.SetKISSTXProvider(func() KISSTXFunc {
+				agw := resolve()
+				if agw == nil {
+					return nil
+				}
+				return func(payload []byte) error { return agw.KISSSendFrame(payload) }
+			})
+			ax.SetKISSRXProvider(func() (<-chan []byte, func()) {
+				agw := resolve()
+				if agw == nil {
+					return nil, nil
+				}
+				return SubscribeGatewayFrames(agw)
+			})
+		}
+		sum := fmt.Sprintf("ax25 %s via %s", c.Callsign, c.KISSAddr)
+		return ax, reticulum.IfaceAX25, AX25HWMTU, sum, nil
 	}
 	return nil, "", 0, "", fmt.Errorf("unknown interface type %q", row.Type)
 }

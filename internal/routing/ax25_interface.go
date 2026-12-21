@@ -21,6 +21,12 @@ const (
 	ax25Data  = 0x00
 )
 
+// AX25HWMTU is the largest payload an AX.25 UI frame carries. AX.25 has a
+// 256-byte frame limit and the addresses, control and FCS fields take their
+// share, so a Reticulum segment handed to this interface is at most this
+// large. [MESHSAT-1903]
+const AX25HWMTU = 256
+
 // AX25InterfaceConfig configures an AX.25/APRS Reticulum interface.
 type AX25InterfaceConfig struct {
 	Name     string // e.g. "ax25_0"
