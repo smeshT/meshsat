@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -143,14 +144,51 @@ func RegisterDevicelessChannel(channelType string) { devicelessExtra.Store(chann
 
 // channelNeedsDevice returns true if the channel type requires a USB serial device binding.
 func channelNeedsDevice(channelType string) bool {
+	return channelNeedsDeviceBind(channelType, "")
+}
+
+// channelNeedsDeviceBind is channelNeedsDevice with the interface's config, for
+// a type where the answer depends on it.
+//
+// An ax25 row dials a KISS TNC over TCP or rides the APRS gateway's link: it
+// opens no serial device, so it is online as soon as it is enabled and never
+// has a port to bind. Left in the default branch it sat unbound for ever
+// waiting for a device, the delivery worker only drains an online interface,
+// and a station frame the rules routed to it stayed in the queue.
+//
+// A kiss row is both kinds. Pointed at tcp:// it is a network interface like
+// any other and has nothing to bind; pointed at a serial path it owns that
+// device and the supervisor assigns it. The row's own port says which, so the
+// answer is read from the config rather than guessed from the type. [MESHSAT-1904]
+func channelNeedsDeviceBind(channelType, config string) bool {
 	switch channelType {
-	case "mqtt", "webhook", "lxmf", "cell":
+	case "mqtt", "webhook", "lxmf", "cell", "ax25":
 		return false
+	}
+	if channelType == "kiss" {
+		return !kissConfigIsNetwork(config)
 	}
 	if _, ok := devicelessExtra.Load(channelType); ok {
 		return false
 	}
 	return true // mesh, iridium, cellular, zigbee all need hardware
+}
+
+// kissConfigIsNetwork reports whether a kiss row's port is a network address
+// rather than a serial device. An unreadable config is treated as serial: that
+// is the behaviour the type had before this check, and guessing "network"
+// would leave a real TNC unbindable.
+func kissConfigIsNetwork(config string) bool {
+	if config == "" {
+		return false
+	}
+	var c struct {
+		Port string `json:"port"`
+	}
+	if err := json.Unmarshal([]byte(config), &c); err != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(c.Port)), "tcp://")
 }
 
 // SetPortClassifier installs the function scanDevices uses to label a serial
@@ -204,7 +242,7 @@ func (m *InterfaceManager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	for _, iface := range ifaces {
 		rt := &interfaceRuntime{iface: iface}
-		if !channelNeedsDevice(iface.ChannelType) && iface.Enabled {
+		if !channelNeedsDeviceBind(iface.ChannelType, iface.Config) && iface.Enabled {
 			// Network-based interfaces (mqtt, webhook) — online when enabled
 			rt.state = StateOnline
 			rt.lastActivity = time.Now()
@@ -387,7 +425,7 @@ func (m *InterfaceManager) SetEnabled(id string, enabled bool) (database.Interfa
 	m.mu.Lock()
 	if rt, ok := m.states[id]; ok {
 		rt.iface = *iface
-		if !channelNeedsDevice(iface.ChannelType) {
+		if !channelNeedsDeviceBind(iface.ChannelType, iface.Config) {
 			if enabled {
 				rt.state = StateOnline
 				rt.lastActivity = time.Now()
@@ -703,7 +741,7 @@ func (m *InterfaceManager) rebindGoneLocked(detected []DetectedDevice, now time.
 	// one inside its grace still makes a second claimant.
 	waiting := map[string][]*interfaceRuntime{}
 	for _, rt := range m.states {
-		if !rt.iface.Enabled || rt.iface.DeviceID == "" || !channelNeedsDevice(rt.iface.ChannelType) {
+		if !rt.iface.Enabled || rt.iface.DeviceID == "" || !channelNeedsDeviceBind(rt.iface.ChannelType, rt.iface.Config) {
 			continue
 		}
 		if rt.goneDevice != rt.iface.DeviceID {
