@@ -72,9 +72,18 @@ type AX25Interface struct {
 	frames  <-chan []byte // gateway mode: subscription to the gateway's reader
 	unsub   func()
 	online  bool
+	report  StateReporter // nil until the manager wires it
 	stopCh  chan struct{}
 	stopped bool
 }
+
+// StateReporter tells the interface manager what the link is doing.
+// online=true after a successful attach, false when the link is lost, and
+// errMsg non-empty when the loss was a fault rather than an expected hangup.
+// The manager turns this into SetOnline / SetOffline / SetError, which is
+// upstream's seam: state is reported by the transport as it happens, instead
+// of the manager guessing it from the channel type at load time. [MESHSAT-1906]
+type StateReporter func(online bool, errMsg string)
 
 // SetKISSRXProvider wires the receive side to the APRS gateway's frame
 // fan-out. Used when KISSAddr is KISSAddrGateway. [MESHSAT-821]
@@ -82,6 +91,25 @@ func (a *AX25Interface) SetKISSRXProvider(p KISSRXProvider) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.kissRXProvider = p
+}
+
+// SetStateReporter installs the link-state callback. [MESHSAT-1906]
+func (a *AX25Interface) SetStateReporter(fn StateReporter) {
+	a.mu.Lock()
+	a.report = fn
+	a.mu.Unlock()
+}
+
+// reportState fires the reporter outside the lock. Must NOT be called with
+// mu held: the manager reads interface state back and a lock held across that
+// would deadlock on a status poll.
+func (a *AX25Interface) reportState(online bool, errMsg string) {
+	a.mu.Lock()
+	fn := a.report
+	a.mu.Unlock()
+	if fn != nil {
+		fn(online, errMsg)
+	}
 }
 
 func (a *AX25Interface) gatewayMode() bool { return a.config.KISSAddr == KISSAddrGateway }
@@ -184,9 +212,8 @@ func (a *AX25Interface) Send(ctx context.Context, packet []byte) error {
 // Stop disconnects from the TNC.
 func (a *AX25Interface) Stop() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	if a.stopped {
+		a.mu.Unlock()
 		return
 	}
 	a.stopped = true
@@ -199,7 +226,12 @@ func (a *AX25Interface) Stop() {
 		a.unsub = nil
 	}
 	close(a.stopCh)
+	a.mu.Unlock()
 	log.Info().Str("iface", a.config.Name).Msg("ax25 reticulum interface stopped")
+	// The manager must see the row go offline rather than keep a worker
+	// draining a queue into a link we just closed. reportState takes mu, so
+	// this runs after the unlock. [MESHSAT-1906]
+	a.reportState(false, "")
 }
 
 // IsOnline returns whether the KISS TNC is connected.
@@ -226,6 +258,7 @@ func (a *AX25Interface) connect() error {
 		a.unsub = cancel
 		a.online = true
 		a.mu.Unlock()
+		a.reportState(true, "")
 		return nil
 	}
 	conn, err := net.DialTimeout("tcp", a.config.KISSAddr, 10*time.Second)
@@ -236,6 +269,7 @@ func (a *AX25Interface) connect() error {
 	a.conn = conn
 	a.online = true
 	a.mu.Unlock()
+	a.reportState(true, "")
 	return nil
 }
 
@@ -290,6 +324,11 @@ func (a *AX25Interface) readLoop(ctx context.Context) {
 				a.conn = nil
 			}
 			a.mu.Unlock()
+			// A closed socket is an expected hangup, not a fault: report it
+			// as offline so the delivery worker stops instead of queueing
+			// frames into a dead link. StateError is reserved for a link that
+			// never came up. [MESHSAT-1906]
+			a.reportState(false, "")
 			if !a.reconnectWithBackoff(ctx) {
 				return
 			}
@@ -361,6 +400,11 @@ func (a *AX25Interface) reconnectWithBackoff(ctx context.Context) bool {
 			log.Info().Str("iface", a.config.Name).Str("kiss", a.config.KISSAddr).
 				Msg("ax25 iface: reconnected")
 			return true
+		} else if backoff >= 30*time.Second {
+			// The link has been down long enough that it is a fault, not a
+			// blip: say so, so the operator sees a reason rather than a
+			// silent offline row. [MESHSAT-1906]
+			a.reportState(false, err.Error())
 		}
 		if backoff < 30*time.Second {
 			backoff *= 2

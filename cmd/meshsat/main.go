@@ -1108,6 +1108,21 @@ func main() {
 			}
 			return agw
 		},
+		// The transports report their own liveness here. Online/offline/error
+		// land on the InterfaceManager, whose state-change callback (below)
+		// starts and stops the dispatcher's delivery worker. That is upstream's
+		// seam: a link says what it is doing instead of the manager inferring
+		// it from the channel type. [MESHSAT-1906]
+		ReportState: func(id string, online bool, errMsg string) {
+			switch {
+			case online:
+				ifaceMgr.SetOnline(id)
+			case errMsg != "":
+				ifaceMgr.SetError(id, errMsg)
+			default:
+				ifaceMgr.SetOffline(id)
+			}
+		},
 		DB:         db,
 		Registry:   ifaceReg,
 		Coded:      codedIfaces,

@@ -150,11 +150,13 @@ func channelNeedsDevice(channelType string) bool {
 // channelNeedsDeviceBind is channelNeedsDevice with the interface's config, for
 // a type where the answer depends on it.
 //
-// An ax25 row dials a KISS TNC over TCP or rides the APRS gateway's link: it
-// opens no serial device, so it is online as soon as it is enabled and never
-// has a port to bind. Left in the default branch it sat unbound for ever
-// waiting for a device, the delivery worker only drains an online interface,
-// and a station frame the rules routed to it stayed in the queue.
+// An ax25 row dials a KISS TNC over TCP or rides the APRS gateway's link and
+// so never has a port to bind. It is deliberately NOT listed here: it used to
+// be, which made the row read online from the moment it was enabled whether or
+// not its TNC was attached, and the delivery worker then drained a queue into
+// a closed socket. An ax25 row now reports its own state through
+// SetOnline/SetOffline as its link attaches and drops, which is what the
+// type-list entry was standing in for. [MESHSAT-1906]
 //
 // A kiss row is both kinds. Pointed at tcp:// it is a network interface like
 // any other and has nothing to bind; pointed at a serial path it owns that
@@ -162,7 +164,7 @@ func channelNeedsDevice(channelType string) bool {
 // answer is read from the config rather than guessed from the type. [MESHSAT-1904]
 func channelNeedsDeviceBind(channelType, config string) bool {
 	switch channelType {
-	case "mqtt", "webhook", "lxmf", "cell", "ax25":
+	case "mqtt", "webhook", "lxmf", "cell":
 		return false
 	}
 	if channelType == "kiss" {
@@ -503,6 +505,30 @@ func (m *InterfaceManager) SetOnline(id string) {
 
 	if changed {
 		m.notifyStateChange(id, channelType, StateOnline)
+	}
+}
+
+// SetOffline marks an interface as OFFLINE. Called by the transport layer
+// when a link it had is gone but nothing is broken: the TNC hung up, the
+// socket closed, the device was unplugged. Mirrors SetOnline; the pair is
+// what lets a network transport report its own state instead of the manager
+// guessing it from the channel type. [MESHSAT-1906]
+func (m *InterfaceManager) SetOffline(id string) {
+	m.mu.Lock()
+	var channelType string
+	changed := false
+	if rt, ok := m.states[id]; ok {
+		if rt.state != StateOffline {
+			changed = true
+			channelType = rt.iface.ChannelType
+		}
+		rt.state = StateOffline
+		rt.errorMsg = ""
+	}
+	m.mu.Unlock()
+
+	if changed {
+		m.notifyStateChange(id, channelType, StateOffline)
 	}
 }
 

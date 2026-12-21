@@ -125,6 +125,7 @@ type KISSInterface struct {
 	firstTX  time.Time
 	rxb, txb uint64
 	lastErr  string
+	report   StateReporter // nil until the manager wires it
 }
 
 // NewKISSInterface creates the interface.
@@ -145,6 +146,24 @@ func NewKISSInterface(cfg KISSInterfaceConfig, callback func(packet []byte)) *KI
 		cfg.SlotTimeMs = 20
 	}
 	return &KISSInterface{cfg: cfg, callback: callback, stopCh: make(chan struct{})}
+}
+
+// SetStateReporter installs the link-state callback. [MESHSAT-1906]
+func (k *KISSInterface) SetStateReporter(fn StateReporter) {
+	k.mu.Lock()
+	k.report = fn
+	k.mu.Unlock()
+}
+
+// reportState fires the reporter outside the lock, for the reason given on
+// AX25Interface.reportState.
+func (k *KISSInterface) reportState(online bool, errMsg string) {
+	k.mu.Lock()
+	fn := k.report
+	k.mu.Unlock()
+	if fn != nil {
+		fn(online, errMsg)
+	}
 }
 
 func clamp255(v int) byte {
@@ -180,6 +199,10 @@ func (k *KISSInterface) run(ctx context.Context) {
 			k.lastErr = err.Error()
 			k.mu.Unlock()
 			log.Warn().Err(err).Str("iface", k.cfg.Name).Str("port", k.cfg.Port).Msg("kiss iface: connect failed")
+			// Say why. A kiss row whose port is gone otherwise reads offline
+			// with no reason, and the operator has to guess between a missing
+			// TNC and a dead radio. [MESHSAT-1906]
+			k.reportState(false, err.Error())
 			select {
 			case <-ctx.Done():
 				return
@@ -244,6 +267,7 @@ func (k *KISSInterface) connect() error {
 	k.lastErr = ""
 	k.mu.Unlock()
 	log.Info().Str("iface", k.cfg.Name).Str("port", k.cfg.Port).Msg("kiss iface: online")
+	k.reportState(true, "")
 	return nil
 }
 
@@ -280,6 +304,9 @@ func (k *KISSInterface) readLoop(ctx context.Context) {
 			k.mu.Unlock()
 			link.Close()
 			log.Warn().Err(err).Str("iface", k.cfg.Name).Msg("kiss iface: link lost")
+			// An expected hangup: offline, not an error. The run loop
+			// redials and reports online again when it attaches.
+			k.reportState(false, "")
 			return
 		}
 		// Flow-control unlock after 5 s without READY, and the beacon.

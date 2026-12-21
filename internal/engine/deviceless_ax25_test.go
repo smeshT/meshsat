@@ -6,9 +6,16 @@ import "testing"
 // the APRS gateway's link. Treated as hardware it sat unbound for ever, and
 // because the delivery worker only drains an online interface, a station frame
 // the rules routed to it stayed in the queue. [MESHSAT-1904]
-func TestAX25NeedsNoDevice(t *testing.T) {
-	if channelNeedsDeviceBind("ax25", `{"kiss_addr":"tcp://127.0.0.1:8001"}`) {
-		t.Error("ax25 was treated as needing a serial device: the row can never bind, and its frames never leave the queue")
+// An ax25 row binds no device, but that is no longer how it is kept online.
+// It used to be listed as deviceless so the manager would call it online from
+// the moment it was enabled; now the transport reports its own state through
+// SetOnline/SetOffline as its link attaches and drops. Listing it here again
+// would put back the bug that motivated this: a row reading online while its
+// TNC was gone, with the delivery worker draining a queue into a closed
+// socket. [MESHSAT-1906]
+func TestAX25IsNotDeclaredDeviceless(t *testing.T) {
+	if !channelNeedsDeviceBind("ax25", `{"kiss_addr":"tcp://127.0.0.1:8001"}`) {
+		t.Error("ax25 is back in the deviceless list: its state must come from the transport, not the channel type")
 	}
 }
 

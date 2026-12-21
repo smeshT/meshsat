@@ -105,6 +105,14 @@ type IfaceManagerConfig struct {
 	// Declared structurally: the gateway package imports this one, so naming
 	// its type here would be an import cycle.
 	APRSGateway func() APRSGatewayLink
+
+	// ReportState tells the interface manager what a link is doing, keyed by
+	// row id: online when it attaches, offline when it drops, an error string
+	// when the loss was a fault rather than a hangup. Installed by the engine
+	// side, whose InterfaceManager owns the state. Without it a kiss or ax25
+	// row's liveness would have to be guessed from its channel type at load
+	// time, which is what this replaces. [MESHSAT-1906]
+	ReportState func(id string, online bool, errMsg string)
 	// OnRNodeSupervised is called for an RNode instance whose port is
 	// "auto": main.go arms the device supervisor's RNode probe and routes
 	// port found/lost callbacks to it. Nil disables auto ports.
@@ -682,7 +690,15 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 			m.cfg.ExcludePort(c.ReservePort)
 		}
 		sum := fmt.Sprintf("%s, %d baud", c.Port, c.Baud)
-		return NewKISSInterface(c, cb), reticulum.IfaceKISS, KISSHWMTU, sum, nil
+		ki := NewKISSInterface(c, cb)
+		if m.cfg.ReportState != nil {
+			report := m.cfg.ReportState
+			id := row.ID
+			ki.SetStateReporter(func(online bool, errMsg string) {
+				report(id, online, errMsg)
+			})
+		}
+		return ki, reticulum.IfaceKISS, KISSHWMTU, sum, nil
 	case DynTypeTCPRNS:
 		var c TCPRNSConfig
 		if err := json.Unmarshal([]byte(row.Config), &c); err != nil {
@@ -707,6 +723,13 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 		}
 		c.Name = row.ID
 		ax := NewAX25Interface(c, cb)
+		if m.cfg.ReportState != nil {
+			report := m.cfg.ReportState
+			id := row.ID
+			ax.SetStateReporter(func(online bool, errMsg string) {
+				report(id, online, errMsg)
+			})
+		}
 		// A row that rides the gateway's TNC link resolves the gateway on
 		// every send and every reconnect: the gateway is recreated by
 		// PUT /api/gateways/aprs, and a pointer captured now would outlive
