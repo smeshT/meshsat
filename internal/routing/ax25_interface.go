@@ -29,10 +29,10 @@ const AX25HWMTU = 256
 
 // AX25InterfaceConfig configures an AX.25/APRS Reticulum interface.
 type AX25InterfaceConfig struct {
-	Name     string // e.g. "ax25_0"
-	KISSAddr string // Direwolf KISS TCP address (e.g. "localhost:8001"), or KISSAddrGateway
-	Callsign string // AX.25 source callsign (e.g. "MESHSAT-1")
-	DestCall string // AX.25 destination callsign (default "RTICUL-0")
+	Name     string `json:"name,omitempty"`      // e.g. "ax25_0"
+	KISSAddr string `json:"kiss_addr"`           // Direwolf KISS TCP address (e.g. "localhost:8001"), or KISSAddrGateway
+	Callsign string `json:"callsign"`            // AX.25 source callsign (e.g. "MESHSAT-1")
+	DestCall string `json:"dest_call,omitempty"` // AX.25 destination callsign (default "RTICUL-0")
 }
 
 // KISSAddrGateway makes the interface receive frames from the APRS

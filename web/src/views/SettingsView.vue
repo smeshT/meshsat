@@ -3413,7 +3413,7 @@ onUnmounted(() => {
               <span class="text-[9px] text-gray-600 block">IPv6 link-local discovery on the named devices, as rnsd, Sideband and CrossTalk do. The device only needs to be up.</span>
             </template>
 
-            <template v-else>
+            <template v-else-if="dynForm.type === 'kiss'">
               <div class="grid grid-cols-2 gap-2 mb-2">
                 <div>
                   <label for="set-dynform-kiss-mode" class="text-[10px] text-gray-500 block mb-1">Mode</label>
@@ -3465,7 +3465,7 @@ onUnmounted(() => {
                 <input type="checkbox" v-model="dynForm.ax25.gateway_link"> Ride the APRS gateway's TNC link
               </label>
               <div v-if="!dynForm.ax25.gateway_link">
-                <label for="set-dynform-ax25-kiss" class="text-[10px] text-gray-500 block mb-1">KISS address</label>
+                <label for="set-dynform-ax25-kiss" class="text-[10px] text-gray-500 block mb-1">KISS TCP address (Direwolf)</label>
                 <input id="set-dynform-ax25-kiss" type="text" v-model="dynForm.ax25.kiss_addr" placeholder="tcp://127.0.0.1:8001" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono placeholder-gray-600">
                 <span class="text-[9px] text-gray-600 block">Dire Wolf's KISS TCP port. 8001 is its default single-channel port, 8000 is the AGW port beside it.</span>
               </div>
