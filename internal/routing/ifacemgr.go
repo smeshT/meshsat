@@ -227,6 +227,19 @@ func ValidateDynConfig(ifType string, raw json.RawMessage) (json.RawMessage, err
 		if c.Callsign != "" && !validCallsign(c.Callsign) {
 			return nil, fmt.Errorf("kiss: callsign %q is not letters and digits", c.Callsign)
 		}
+		c.ReservePort = strings.TrimSpace(c.ReservePort)
+		if c.ReservePort != "" {
+			// A reserved port is a device this row keeps away from every other
+			// subsystem. Accepting an address here would put a name in the
+			// guard that no scan ever produces, which reads as protected and
+			// is not. [MESHSAT-1902]
+			if strings.HasPrefix(strings.ToLower(c.ReservePort), "tcp://") {
+				return nil, fmt.Errorf("kiss: reserve_port is a serial device, not %q", c.ReservePort)
+			}
+			if !strings.HasPrefix(c.ReservePort, "/dev/") && !strings.HasPrefix(c.ReservePort, "/dev/serial/") {
+				return nil, fmt.Errorf("kiss: reserve_port %q is not a /dev path", c.ReservePort)
+			}
+		}
 		return json.Marshal(c)
 	case DynTypeTCPRNS:
 		var c TCPRNSConfig
@@ -591,6 +604,12 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 		c.Name = row.ID
 		if m.cfg.ExcludePort != nil && !strings.HasPrefix(strings.ToLower(c.Port), "tcp://") {
 			m.cfg.ExcludePort(c.Port)
+		}
+		// A device this row does not open but keeps out of everyone else's
+		// scan: the HF modem's control line, whose port the Meshtastic
+		// auto-detect would otherwise open and reset. [MESHSAT-1902]
+		if m.cfg.ExcludePort != nil && c.ReservePort != "" {
+			m.cfg.ExcludePort(c.ReservePort)
 		}
 		sum := fmt.Sprintf("%s, %d baud", c.Port, c.Baud)
 		return NewKISSInterface(c, cb), reticulum.IfaceKISS, KISSHWMTU, sum, nil
