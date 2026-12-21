@@ -159,6 +159,7 @@ const ruleForm = ref({
   interface_id: '', direction: 'ingress', priority: 10, name: '', enabled: true,
   action: 'forward', forward_to: '', qos_level: 1,
   nodes: [], portnums: [], keyword: '',
+  addressees: [], addressee_input: '',
   sms_contacts: [],
   lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '',
   node_group: '', sender_group: '', portnum_group: '',
@@ -173,6 +174,7 @@ function openNewRule() {
     interface_id: '', direction: 'ingress', priority: 10, name: '', enabled: true,
     action: 'forward', forward_to: '', qos_level: 1,
     nodes: [], portnums: [], keyword: '',
+    addressees: [], addressee_input: '',
     sms_contacts: [],
     lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '',
     node_group: '', sender_group: '', portnum_group: '',
@@ -190,8 +192,12 @@ function openEditRule(rule) {
   // Parse inline nodes/portnums arrays from filters JSON
   let nodes = []
   let portnums = []
+  let addressees = []
   try { if (filters.nodes) nodes = typeof filters.nodes === 'string' ? JSON.parse(filters.nodes) : filters.nodes } catch {}
   try { if (filters.portnums) portnums = (typeof filters.portnums === 'string' ? JSON.parse(filters.portnums) : filters.portnums).map(Number) } catch {}
+  // Addressees: the field after the sender on a station frame from a rules-mode
+  // KISS interface. Stored like nodes/portnums, a JSON array inside a string. [MESHSAT-1901]
+  try { if (filters.addressees) addressees = typeof filters.addressees === 'string' ? JSON.parse(filters.addressees) : filters.addressees } catch {}
   // Parse SMS contacts from forward_options
   let smsContacts = []
   let lxmfDestinations = []
@@ -216,6 +222,8 @@ function openEditRule(rule) {
     nodes,
     portnums,
     keyword: filters.keyword || '',
+    addressees,
+    addressee_input: '',
     sms_contacts: smsContacts,
     lxmf_destinations: lxmfDestinations,
     lxmf_title: lxmfTitle,
@@ -232,6 +240,22 @@ function openEditRule(rule) {
   showCreateRule.value = true
 }
 
+// A callsign is letters, digits and an optional tactical suffix. The filter
+// matches case-insensitively, so what is stored is only what is displayed.
+function addAddressee() {
+  const raw = (ruleForm.value.addressee_input || '').trim().toUpperCase()
+  if (!raw) return
+  if (!/^[A-Z0-9-]{1,16}$/.test(raw)) return
+  if (!ruleForm.value.addressees.includes(raw)) {
+    ruleForm.value.addressees.push(raw)
+  }
+  ruleForm.value.addressee_input = ''
+}
+
+function removeAddressee(call) {
+  ruleForm.value.addressees = ruleForm.value.addressees.filter(a => a !== call)
+}
+
 async function saveRule() {
   if (!ruleForm.value.interface_id || !ruleForm.value.name) return
   if (forwardsToLXMF.value && ruleForm.value.lxmf_destinations.length === 0) return
@@ -240,6 +264,12 @@ async function saveRule() {
   if (ruleForm.value.nodes && ruleForm.value.nodes.length > 0) filters.nodes = JSON.stringify(ruleForm.value.nodes)
   if (ruleForm.value.portnums && ruleForm.value.portnums.length > 0) filters.portnums = JSON.stringify(ruleForm.value.portnums)
   if (ruleForm.value.keyword) filters.keyword = ruleForm.value.keyword
+  // A list must be a JSON array *inside a string*, as nodes and portnums are:
+  // written as a plain array it fails to unmarshal and the rule matches
+  // everything instead of failing. [MESHSAT-1901]
+  if (ruleForm.value.addressees && ruleForm.value.addressees.length > 0) {
+    filters.addressees = JSON.stringify(ruleForm.value.addressees)
+  }
   // Object group filters (advanced)
   if (ruleForm.value.node_group) filters.node_group = ruleForm.value.node_group
   if (ruleForm.value.sender_group) filters.sender_group = ruleForm.value.sender_group
@@ -908,6 +938,28 @@ onUnmounted(() => {
               class="w-full px-2 py-1.5 rounded bg-gray-900 border border-gray-700 text-xs text-gray-300" />
           </div>
 
+          <!-- Addressee filter: the field after the sender on a station frame -->
+          <div class="mb-3">
+            <label class="text-[10px] text-gray-600 mb-1 block">Addressed to (optional, callsigns)</label>
+            <div class="flex gap-1.5 mb-1.5">
+              <input v-model="ruleForm.addressee_input" @keyup.enter="addAddressee"
+                placeholder="Callsign, then Enter"
+                class="flex-1 px-2 py-1.5 rounded bg-gray-900 border border-gray-700 text-xs text-gray-300 uppercase" />
+              <button type="button" @click="addAddressee"
+                class="px-2.5 py-1.5 rounded bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:border-gray-600">Add</button>
+            </div>
+            <div v-if="ruleForm.addressees.length > 0" class="flex flex-wrap gap-1.5">
+              <span v-for="a in ruleForm.addressees" :key="a"
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-900/30 text-purple-300 text-[10px]">
+                {{ a }}
+                <button type="button" @click="removeAddressee(a)" class="text-purple-400 hover:text-purple-200">&times;</button>
+              </span>
+            </div>
+            <p v-else class="text-[10px] text-gray-600">
+              Only frames whose addressee is one of these. Empty means any addressee.
+            </p>
+          </div>
+
           <!-- SMS Contact picker (shown when forwarding to cellular) -->
           <div v-if="ruleForm.action === 'forward' && ruleForm.forward_to && ruleForm.forward_to.startsWith('cellular')" class="mb-3">
             <label class="text-[10px] text-gray-600 mb-1 block">SMS recipients (empty = use gateway default numbers)</label>
@@ -1078,6 +1130,10 @@ onUnmounted(() => {
               class="px-1.5 py-0.5 rounded bg-blue-900/30 text-blue-400">{{ portnumDisplayName(pn) }}</span>
           </template>
           <span v-if="parseFilters(rule).keyword" class="px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400">keyword: {{ parseFilters(rule).keyword }}</span>
+          <template v-if="parseFilters(rule).addressees">
+            <span v-for="a in (typeof parseFilters(rule).addressees === 'string' ? JSON.parse(parseFilters(rule).addressees) : parseFilters(rule).addressees)" :key="a"
+              class="px-1.5 py-0.5 rounded bg-purple-900/30 text-purple-300">to: {{ a }}</span>
+          </template>
           <span v-if="parseFilters(rule).node_group" class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-400">node grp: {{ parseFilters(rule).node_group }}</span>
           <span v-if="parseFilters(rule).sender_group" class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-400">sender grp: {{ parseFilters(rule).sender_group }}</span>
           <span v-if="parseFilters(rule).portnum_group" class="px-1.5 py-0.5 rounded bg-gray-700 text-gray-400">portnum grp: {{ parseFilters(rule).portnum_group }}</span>

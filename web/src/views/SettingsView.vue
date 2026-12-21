@@ -1446,7 +1446,8 @@ function emptyDynForm(type = 'rnode') {
       airtime_limit_short: 0, airtime_limit_long: 0, flow_control: false, id_callsign: '', id_interval_min: 10 },
     udp: { device: '', listen_addr: '0.0.0.0:4242', forward_addr: '' },
     auto: { group_id: 'reticulum', devices: 'eth0' },
-    kiss: { port: '', baud: 115200, preamble_ms: 350, txtail_ms: 20, persistence: 64, slottime_ms: 20, flow_control: false }
+    kiss: { port: '', baud: 115200, preamble_ms: 350, txtail_ms: 20, persistence: 64, slottime_ms: 20, flow_control: false,
+      mode: 'reticulum', callsign: '', reserve_port: '' }
   }
 }
 const dynForm = ref(emptyDynForm())
@@ -1481,7 +1482,10 @@ function openDynForm(iface) {
     Object.assign(f.auto, { group_id: c.group_id || 'reticulum', devices: (c.devices || []).join(', ') })
   } else if (iface.type === 'kiss') {
     Object.assign(f.kiss, { port: c.port || '', baud: c.baud || 115200, preamble_ms: c.preamble_ms || 350, txtail_ms: c.txtail_ms || 20,
-      persistence: c.persistence || 64, slottime_ms: c.slottime_ms || 20, flow_control: !!c.flow_control })
+      persistence: c.persistence || 64, slottime_ms: c.slottime_ms || 20, flow_control: !!c.flow_control,
+      // Absent means Reticulum: that is what the server defaults it to, and a
+      // row written before the mode existed must not look like a station.
+      mode: c.mode === 'rules' ? 'rules' : 'reticulum', callsign: c.callsign || '', reserve_port: c.reserve_port || '' })
   }
   dynEditingId.value = iface.id
   dynForm.value = f
@@ -1501,7 +1505,14 @@ function dynConfigFromForm() {
   if (f.type === 'auto') return { group_id: f.auto.group_id || 'reticulum', devices: String(f.auto.devices || '').split(',').map(x => x.trim()).filter(Boolean) }
   const k = f.kiss
   return { port: k.port, baud: Number(k.baud), preamble_ms: Number(k.preamble_ms), txtail_ms: Number(k.txtail_ms),
-    persistence: Number(k.persistence), slottime_ms: Number(k.slottime_ms), flow_control: !!k.flow_control }
+    persistence: Number(k.persistence), slottime_ms: Number(k.slottime_ms), flow_control: !!k.flow_control,
+    mode: k.mode === 'rules' ? 'rules' : 'reticulum',
+    // Only a station has a callsign; sending one in Reticulum mode would store
+    // a value nothing reads.
+    callsign: k.mode === 'rules' ? String(k.callsign || '').trim().toUpperCase() : '',
+    // A device this row keeps out of every other subsystem's scan, though the
+    // row itself connects elsewhere (the HF modem's control line). [MESHSAT-1902]
+    reserve_port: String(k.reserve_port || '').trim() }
 }
 async function saveDynIface() {
   dynError.value = ''
@@ -3382,6 +3393,24 @@ onUnmounted(() => {
             </template>
 
             <template v-else>
+              <div class="grid grid-cols-2 gap-2 mb-2">
+                <div>
+                  <label for="set-dynform-kiss-mode" class="text-[10px] text-gray-500 block mb-1">Mode</label>
+                  <select id="set-dynform-kiss-mode" v-model="dynForm.kiss.mode" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200">
+                    <option value="reticulum">Reticulum packets</option>
+                    <option value="rules">Station frames (rules mode)</option>
+                  </select>
+                </div>
+                <div v-if="dynForm.kiss.mode === 'rules'">
+                  <label for="set-dynform-kiss-callsign" class="text-[10px] text-gray-500 block mb-1">Callsign</label>
+                  <input id="set-dynform-kiss-callsign" type="text" v-model="dynForm.kiss.callsign" placeholder="Transmit as" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono placeholder-gray-600">
+                </div>
+              </div>
+              <div class="mb-2">
+                <label for="set-dynform-kiss-reserve-port" class="text-[10px] text-gray-500 block mb-1">Reserve serial port (optional)</label>
+                <input id="set-dynform-kiss-reserve-port" type="text" v-model="dynForm.kiss.reserve_port" placeholder="/dev/ttyUSB1" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono placeholder-gray-600">
+                <span class="text-[9px] text-gray-600 block">A device another program drives: this row keeps it out of MeshSat's device scan. The row still connects to Port above.</span>
+              </div>
               <div class="grid grid-cols-3 gap-2">
                 <div><label for="set-dynform-kiss-port" class="text-[10px] text-gray-500 block mb-1">Port</label><input id="set-dynform-kiss-port" type="text" v-model="dynForm.kiss.port" placeholder="/dev/serial/by-id/... or tcp://host:8100" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono placeholder-gray-600"></div>
                 <div><label for="set-dynform-kiss-baud" class="text-[10px] text-gray-500 block mb-1">Baud</label><input id="set-dynform-kiss-baud" type="number" v-model.number="dynForm.kiss.baud" class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"></div>

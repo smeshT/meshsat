@@ -1518,6 +1518,7 @@ func main() {
 	// forwards to it by interface id, and the delivery worker sends through a
 	// gateway. Attach one per such row so the lookup finds it. The row keeps
 	// owning the connection; the gateway only asks it to send. [MESHSAT-1901]
+	var rulesRadioRows []string
 	if ifaceReg != nil && dynIfaces != nil {
 		for _, st := range dynIfaces.List() {
 			if st.Type != routing.DynTypeKISS {
@@ -1531,6 +1532,7 @@ func main() {
 				gwMgr.AttachRadioInterface(st.ID, kc.Callsign, ri)
 				log.Info().Str("iface", st.ID).Str("callsign", kc.Callsign).
 					Msg("ifacemgr: rules-mode KISS row attached as a delivery target")
+				rulesRadioRows = append(rulesRadioRows, st.ID)
 			}
 		}
 	}
@@ -1649,6 +1651,15 @@ func main() {
 	dispatcher.Start(ctx)
 	proc.SetDispatcher(dispatcher)
 	log.Info().Msg("dispatcher + delivery workers started")
+
+	// A rules-mode KISS row came up with the interface manager before the
+	// dispatcher existed, so no online transition reached the state-change
+	// callback below: its delivery worker has to be started here, or a rule
+	// that forwards to it queues a delivery nothing picks up. [MESHSAT-1901]
+	for _, id := range rulesRadioRows {
+		dispatcher.StartWorker(ctx, id, routing.DynTypeKISS)
+		log.Info().Str("iface", id).Msg("ifacemgr: delivery worker started for rules-mode KISS row")
+	}
 
 	// Wire interface state changes to dispatcher worker lifecycle
 	ifaceMgr.SetStateChangeCallback(func(ifaceID, channelType string, newState engine.InterfaceState) {
