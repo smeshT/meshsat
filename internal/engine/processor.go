@@ -1126,34 +1126,35 @@ type ParsedRadioFrame struct {
 // received. [MESHSAT-1901]
 func ParseRadioFrame(frame []byte, fallback string) ParsedRadioFrame {
 	p := ParsedRadioFrame{Text: string(frame)}
-	trimmed := strings.TrimSpace(p.Text)
-	if trimmed == "" {
+	// Fields are separated by whitespace, and a run of it counts as one
+	// separator: a phone's autocorrect and a paste both add extra spaces
+	// without the operator meaning anything by it, and a doubled space must
+	// not move the field boundary or empty the addressee. The text is never
+	// rewritten - only its copy used for parsing is - because the operator
+	// must see the frame he actually received.
+	fields := strings.Fields(p.Text)
+	if len(fields) == 0 {
 		p.Sender = fallback
 		return p
 	}
-	first, rest, found := strings.Cut(trimmed, " ")
-	if !found {
-		// One field: no addressee. It is a callsign only if it reads like one.
-		if validFrameCallsign(first) {
-			p.Sender = first
-		} else {
-			p.Sender = fallback
-		}
-		return p
-	}
-	if validFrameCallsign(first) {
-		p.Sender = first
-		if second, _, ok := strings.Cut(rest, " "); ok {
-			p.Addressee = second
-		} else {
-			p.Addressee = strings.TrimSpace(rest)
-		}
-	} else {
+	first := fields[0]
+	if !validFrameCallsign(first) {
 		// The frame does not open with a callsign, so it is not one of ours
 		// addressed to someone; it is text this station sent.
 		p.Sender = fallback
+		return p
+	}
+	p.Sender = first
+	if len(fields) > 1 && validFrameAddressee(fields[1]) {
+		p.Addressee = fields[1]
 	}
 	return p
+}
+
+// validFrameAddressee reports whether tok can be an addressee: the same shape
+// as a callsign, since an addressee is a station.
+func validFrameAddressee(tok string) bool {
+	return validFrameCallsign(tok)
 }
 
 // validFrameCallsign reports whether tok could be a callsign on a station

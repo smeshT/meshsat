@@ -71,6 +71,21 @@ type KISSInterfaceConfig struct {
 	// no callsign and the rules see no From. It is not used in reticulum mode:
 	// that traffic is identified by Reticulum destinations, not by a callsign.
 	Callsign string `json:"callsign,omitempty"`
+
+	// ReservePort names a serial device this row keeps out of every other
+	// subsystem's scan, without opening it.
+	//
+	// It exists for a bearer whose radio is driven by something else: modem73
+	// holds the HF soundcard's control line and this row reaches it over TCP,
+	// so MeshSat never opens the device, but the Meshtastic transport's
+	// auto-detect still globs /dev and opens every serial port looking for a
+	// radio. Opening that particular port drops the device out from under the
+	// modem, and the modem is what the operator wants on the air.
+	//
+	// A serial Port on this row is already excluded by the interface manager.
+	// This is for the case where Port is a socket and the device belongs to a
+	// neighbour: the row excludes it and connects elsewhere. [MESHSAT-1902]
+	ReservePort string `json:"reserve_port,omitempty"`
 }
 
 // KISS interface modes.
