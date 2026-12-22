@@ -8,7 +8,7 @@
   "nav.radios":     "Radios",
   "nav.interfaces": "Interfaces",
   "nav.comms":      "Comms (legacy)",
-  "nav.nodes":      "Peers (legacy)",
+  "nav.nodes":      "Peers",
   "nav.dashboard":  "Dashboard",
   "nav.bridge":     "Bridge",
   "nav.passes":     "Passes (TLE)",
