@@ -121,6 +121,11 @@ type IfaceManagerConfig struct {
 	OnRNodeUnsupervised func(id string)
 	// ExcludePort keeps the device supervisor off a KISS TNC's serial port.
 	ExcludePort func(path string)
+	// ClaimPort records that a serial path belongs to owner, so the device
+	// supervisor's scan skips it. Unlike ExcludePort the port stays openable
+	// by owner; an RNode bound to a fixed path uses this, because its driver
+	// accepts only a port owned by its own name.
+	ClaimPort func(path, owner string)
 	// Coded holds the access-coded tcp_rns rows (coded.go); rnsstack reads
 	// it as part of the node's transmitter. Nil refuses to start a coded row.
 	Coded *CodedIfaces
@@ -655,6 +660,23 @@ func (m *IfaceManager) build(row database.RoutingIface) (dynIface, reticulum.Int
 		c.Name = row.ID
 		if c.BLEAdapter == "" {
 			c.BLEAdapter = m.cfg.BLEAdapter
+		}
+		// An RNode bound to a fixed serial path claims that device before the
+		// device supervisor's scan looks at VID:PIDs, the same way a KISS row
+		// does. Without the claim, an ESP32 RNode is indistinguishable from a
+		// Meshtastic radio: both report the generic Espressif pair 303a:1001,
+		// so the scan classified the RNode as Meshtastic, claimed its tty under
+		// that role, and then the port guard refused rnode_0 its own device with
+		// "belongs to meshtastic" -- forever, since the refusal repeated every
+		// backoff. The claim is under this interface's own name because the
+		// driver accepts a port owned by itself (rnode_interface.go:326) and
+		// refuses one owned by anyone else -- including "excluded", which is
+		// available to nobody. tcp:// and ble:// are not serial and have no
+		// port to claim. [MESHSAT-1349]
+		if m.cfg.ClaimPort != nil && c.Port != "" && c.Port != "auto" &&
+			!strings.HasPrefix(strings.ToLower(c.Port), "tcp://") &&
+			!strings.HasPrefix(strings.ToLower(c.Port), "ble://") {
+			m.cfg.ClaimPort(c.Port, c.Name)
 		}
 		sum := fmt.Sprintf("%s, %.3f MHz, BW %d kHz, SF%d, CR%d, %d dBm", c.Port, float64(c.Params.Frequency)/1e6, c.Params.Bandwidth/1000, c.Params.SF, c.Params.CR, c.Params.TXPower)
 		return NewRNodeInterface(c, cb), reticulum.IfaceRNode, reticulum.MTU, sum, nil

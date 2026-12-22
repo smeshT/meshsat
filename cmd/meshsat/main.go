@@ -1173,6 +1173,11 @@ func main() {
 				supervisor.RemoveCallbacks(transport.RoleRNode, id)
 			}
 		},
+		ClaimPort: func(path, owner string) {
+			if supervisor != nil {
+				supervisor.ClaimPortFor(path, owner)
+			}
+		},
 		ExcludePort: func(path string) {
 			if supervisor != nil {
 				supervisor.ExcludePort(path)

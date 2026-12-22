@@ -220,6 +220,35 @@ func (s *DeviceSupervisor) GetPortInstance(port string) string {
 // /dev/ttyUSB* name the scan sees; an unresolvable path is recorded as
 // given and re-resolved on every filter, so a device plugged in later is
 // still excluded. [MESHSAT-821]
+// ClaimPortFor records that path belongs to owner. The scan then treats it
+// as a non-candidate instead of classifying it, which is what keeps an ESP32
+// RNode away from the Meshtastic rule: both boards report the generic
+// Espressif VID:PID 303a:1001, so classification alone hands the RNode to
+// mesh_0 and the port guard then refuses the RNode its own device. Unlike
+// ExcludePort the port stays available to owner, because the RNode driver
+// opens the device itself and accepts only a port owned by its own name.
+// [MESHSAT-1349]
+func (s *DeviceSupervisor) ClaimPortFor(path, owner string) {
+	if path == "" || owner == "" {
+		return
+	}
+	s.excludedMu.Lock()
+	s.excluded[path] = true
+	s.excludedMu.Unlock()
+	ReservePort(path, owner)
+
+	// If the scan already claimed it for another role, take the claim back:
+	// the row is the operator's stated intent and the scan's guess is not.
+	if role := s.registry.GetPortRole(path); role != RoleNone && string(role) != owner {
+		s.registry.ReleasePort(path)
+		s.registry.Remove(path)
+		ReservePort(path, owner)
+		s.notifyPortLost(role, path)
+		log.Info().Str("port", path).Str("role", string(role)).Str("owner", owner).
+			Msg("device-supervisor: port claimed by its configured owner, released from the scan's role")
+	}
+}
+
 func (s *DeviceSupervisor) ExcludePort(path string) {
 	if path == "" {
 		return

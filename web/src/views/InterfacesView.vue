@@ -257,9 +257,23 @@ function removeAddressee(call) {
   ruleForm.value.addressees = ruleForm.value.addressees.filter(a => a !== call)
 }
 
+// Saving is possible when the rule says what it filters on and where the copy
+// goes. The button and saveRule read this same predicate: when they disagreed,
+// picking a contact left the button disabled with no explanation, which reads
+// as a broken button rather than a missing field. [MESHSAT-1908]
+const ruleError = ref('')
+const canSaveRule = computed(() => {
+  const f = ruleForm.value
+  if (!f.interface_id || !f.name) return false
+  if (forwardsToLXMF.value) {
+    return f.lxmf_destinations.length > 0 || !!f.destination_contact_id
+  }
+  return true
+})
+
 async function saveRule() {
-  if (!ruleForm.value.interface_id || !ruleForm.value.name) return
-  if (forwardsToLXMF.value && ruleForm.value.lxmf_destinations.length === 0 && !ruleForm.value.destination_contact_id) return
+  if (!canSaveRule.value) return
+  const filters = {}
   const filters = {}
   // Inline filters (direct node/portnum pickers)
   if (ruleForm.value.nodes && ruleForm.value.nodes.length > 0) filters.nodes = JSON.stringify(ruleForm.value.nodes)
@@ -316,7 +330,12 @@ async function saveRule() {
       await store.createAccessRule(payload)
     }
     showCreateRule.value = false
-  } catch { /* store error */ }
+    ruleError.value = ''
+  } catch (e) {
+    // A rejected rule used to vanish into a bare catch: the button appeared
+    // to do nothing. The reason is the whole value of the error.
+    ruleError.value = e?.response?.data?.error || e?.message || 'the rule was not saved'
+  }
 }
 
 async function removeRule(id) {
@@ -1140,10 +1159,16 @@ onUnmounted(() => {
         </div>
 
         <div class="flex gap-2">
-          <button @click="saveRule" :disabled="forwardsToLXMF && ruleForm.lxmf_destinations.length === 0"
+          <button @click="saveRule" :disabled="!canSaveRule"
             class="px-4 py-2 rounded bg-teal-600 text-white text-sm hover:bg-teal-700 disabled:opacity-40 disabled:hover:bg-teal-600">
             {{ editingRule ? 'Update' : 'Create' }}
           </button>
+          <span v-if="!canSaveRule" class="text-[10px] text-amber-400/80 self-center">
+            {{ !ruleForm.name ? 'A rule needs a name.'
+               : !ruleForm.interface_id ? 'Choose the interface this rule reads from.'
+               : 'Choose who the copy goes to: a contact, or an address.' }}
+          </span>
+          <span v-if="ruleError" class="text-[10px] text-red-400 self-center">{{ ruleError }}</span>
           <button @click="showCreateRule = false" class="px-4 py-2 rounded bg-gray-700 text-gray-300 text-sm hover:bg-gray-600">Cancel</button>
         </div>
       </div>
