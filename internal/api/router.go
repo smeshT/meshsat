@@ -93,6 +93,9 @@ type Server struct {
 	// handlers are safe to call without it (they just skip auto-peer).
 	// [MESHSAT-633]
 	blePeerMgr *BLEPeerManager
+	// bonds re-derives federation routes after a peer change. nil when the
+	// bond manager is not running.
+	bonds bondReconciler
 	// p2pReconciler keeps the WiFi-Direct overlay IPv4 pinned to
 	// whatever group iface is current, so the TCP peer address stays
 	// zone-free and bulletproof to iface rename/teardown. Nil until

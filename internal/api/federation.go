@@ -77,8 +77,7 @@ func (s *Server) handleFederationPeerDelete(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// Best-effort BLE peer teardown based on the ble address in the
-	// persisted manifest, if any. The auto-bond manager (MESHSAT-639)
-	// will hook in here once it lands.
+	// persisted manifest, if any.
 	if p, err := s.db.GetTrustedPeer(sid); err == nil && s.blePeerMgr != nil {
 		if addr := bleAddrFromManifest(p.ManifestJSON); addr != "" {
 			s.blePeerMgr.RemovePeer(addr)
@@ -93,6 +92,10 @@ func (s *Server) handleFederationPeerDelete(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotFound, "peer not found")
 		return
 	}
+	// The row is gone, so the routes derived from it must go in the same
+	// breath: a revoked peer that kept a live route would still be
+	// reachable, and revocation that leaves a path open is advisory.
+	s.reconcileBonds()
 	writeSuccess(w, "peer revoked")
 }
 
@@ -130,6 +133,10 @@ func (s *Server) handleFederationPeerAutoFederate(w http.ResponseWriter, r *http
 		writeError(w, http.StatusInternalServerError, "set auto-federate")
 		return
 	}
+	// Turning it off takes the peer's routes down; turning it on derives
+	// them. Either way the routing table should agree with the row before
+	// this call returns, not at the next reconcile.
+	s.reconcileBonds()
 	if req.On {
 		writeSuccess(w, "auto-federate enabled")
 	} else {
@@ -180,4 +187,27 @@ func bleAddrFromManifest(jsonBlob string) string {
 		}
 	}
 	return ""
+}
+
+// bondReconciler re-derives routes from trusted_peers. Implemented by the
+// bond manager (MESHSAT-639); nil when federation routing is not running.
+type bondReconciler interface {
+	Reconcile() error
+}
+
+// SetBondReconciler wires the bond manager in, so a revoke or an
+// auto-federate toggle takes effect on the routing table immediately rather
+// than at the next periodic reconcile.
+func (s *Server) SetBondReconciler(b bondReconciler) { s.bonds = b }
+
+// reconcileBonds asks the bond manager to re-derive routes. Failure is
+// logged, not surfaced: the row is already written, and the periodic
+// reconcile will catch up.
+func (s *Server) reconcileBonds() {
+	if s.bonds == nil {
+		return
+	}
+	if err := s.bonds.Reconcile(); err != nil {
+		log.Warn().Err(err).Msg("federation: routes not re-derived after a peer change")
+	}
 }

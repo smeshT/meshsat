@@ -58,6 +58,12 @@ import (
 	"meshsat/internal/warnings"
 )
 
+// bondReconcileEvery is how often the bond manager re-derives routes from
+// trusted_peers. A manifest is at most federation.DefaultMaxAge old when
+// accepted, so reconciling on a quarter of that keeps routes alive without
+// re-deriving them constantly.
+const bondReconcileEvery = 2 * time.Minute
+
 func main() {
 	startTime := time.Now()
 
@@ -1373,6 +1379,7 @@ func main() {
 	// This is what makes the bridge a Reticulum relay: packets received on one
 	// interface (e.g. TCP) are forwarded to the best route (e.g. satellite).
 	var transportNode *routing.TransportNode
+	var bonds *federation.BondManager
 	var pathFinder *routing.PathFinder
 	var tsConsensus *timesync.MeshTimeConsensus
 
@@ -1489,6 +1496,30 @@ func main() {
 		)
 		pathFinder.StartPruner(ctx)
 		proc.SetPathFinder(pathFinder)
+
+		// The bond manager (MESHSAT-639): a peer's signed manifest names the
+		// bearers it expects traffic on, and this turns those promises into
+		// routes. Driven off trusted_peers rather than the wire, so it is
+		// idempotent and survives a restart.
+		bonds = federation.NewBondManager(db, transportNode.Router())
+		if err := bonds.Reconcile(); err != nil {
+			log.Warn().Err(err).Msg("bond: initial reconcile failed")
+		}
+		go func() {
+			t := time.NewTicker(bondReconcileEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					bonds.Withdraw()
+					return
+				case <-t.C:
+					if err := bonds.Reconcile(); err != nil {
+						log.Warn().Err(err).Msg("bond: reconcile failed")
+					}
+				}
+			}
+		}()
 
 		log.Info().Msg("transport node enabled — cross-interface forwarding active")
 
@@ -2144,6 +2175,12 @@ func main() {
 		}
 		blePeerMgr = api.NewBLEPeerManager(blePeerAdapter, proc, ifaceReg)
 		srv.SetBLEPeerManager(blePeerMgr)
+	}
+
+	// A peer revoke or an auto-federate toggle should change the routing
+	// table before the call returns, not at the next periodic reconcile.
+	if bonds != nil {
+		srv.SetBondReconciler(bonds)
 	}
 
 	// Key store — cross-platform key exchange with QR bundles and envelope encryption

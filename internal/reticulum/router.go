@@ -160,6 +160,100 @@ func (rt *Router) ProcessAnnounce(a *Announce, iface InterfaceType) bool {
 	return true
 }
 
+// DeclaredRoute is a route a peer told us about, rather than one we heard
+// announce. It carries what a manifest can honestly claim: the peer exists at
+// this destination and expects traffic on this bearer. It does not carry the
+// evidence an announce does — that the peer can hear us right now — which is
+// why Hops is left to the caller and why a declared route never displaces a
+// cheaper announced one.
+type DeclaredRoute struct {
+	// Dest is the peer's Reticulum destination hash.
+	Dest [TruncatedHashLen]byte
+	// Iface is the local interface a manifest bearer maps to. The peer
+	// declares which bearer it expects traffic on; this is our radio for it.
+	Iface InterfaceType
+	// Cost is the peer's own per-message cost for that bearer, matching the
+	// manifest's Cost field. Zero is free.
+	Cost float64
+	// Hops is the distance the peer declared, or 1 when it declared none.
+	// Never 0: a zero-hop route means "this is me", and a route to someone
+	// else claiming zero hops would win every contest wrongly.
+	Hops int
+	// SigningPub is the peer's ed25519 key from the manifest, so a route
+	// learned this way is as attributable as one learned from an announce.
+	SigningPub []byte
+	// TTL overrides the router's default expiry. A manifest is at most
+	// federation.DefaultMaxAge old when accepted, so a route derived from one
+	// should not outlive it by much; zero uses the router TTL.
+	TTL time.Duration
+}
+
+// ProcessDeclared inserts or refreshes a route learned from a peer's signed
+// manifest, and reports whether the table changed.
+//
+// It is the manifest counterpart of ProcessAnnounce, and it follows the same
+// rule so that a declared route and an announced route to the same
+// destination compete on cost rather than on which code path wrote them: an
+// existing cheaper route is kept, an equal-cost route with fewer hops is kept,
+// and otherwise the declared route takes over.
+//
+// The difference is expiry. An announce is evidence the peer is transmitting
+// now; a manifest is evidence it existed recently. A declared route therefore
+// expires with its manifest rather than on the router's longer default, so a
+// peer that goes silent stops looking reachable on the strength of a stale
+// claim.
+func (rt *Router) ProcessDeclared(d DeclaredRoute) bool {
+	if d.Hops == 0 {
+		d.Hops = 1
+	}
+	now := time.Now()
+	ttl := d.TTL
+	if ttl <= 0 {
+		ttl = rt.ttl
+	}
+
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	existing, exists := rt.routes[d.Dest]
+	if exists && !existing.IsExpired() {
+		// Cheapest route wins, as with announces. A declared route that is
+		// not better adds nothing.
+		if existing.Cost < d.Cost {
+			return false
+		}
+		if existing.Cost == d.Cost && existing.Hops < d.Hops {
+			return false
+		}
+		if existing.Cost == d.Cost && existing.Hops == d.Hops &&
+			existing.Interface == d.Iface {
+			// Same route: refresh rather than replace, so LastSeen reflects
+			// the peer re-declaring it.
+			existing.LastSeen = now
+			existing.ExpiresAt = now.Add(ttl)
+			return true
+		}
+	}
+
+	rt.routes[d.Dest] = &RouteEntry{
+		DestHash:   d.Dest,
+		Interface:  d.Iface,
+		Cost:       d.Cost,
+		Hops:       d.Hops,
+		LastSeen:   now,
+		ExpiresAt:  now.Add(ttl),
+		SigningPub: d.SigningPub,
+	}
+	slog.Info("reticulum: route declared by a peer",
+		"dest", hex.EncodeToString(d.Dest[:]),
+		"iface", d.Iface,
+		"cost", d.Cost,
+		"hops", d.Hops,
+		"expires", ttl.String(),
+	)
+	return true
+}
+
 // Lookup returns the best route for a destination, or nil if unknown/expired.
 func (rt *Router) Lookup(dest [TruncatedHashLen]byte) *RouteEntry {
 	rt.mu.RLock()
