@@ -1178,6 +1178,18 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   // it. These are the candidates an operator attaches to a contact, so the
   // address book is names they gave, never device names that appeared.
   // [MESHSAT-1908]
+  // Contacts that can receive on LXMF: the recipient picker names people,
+  // not hashes, and the rule stores the contact id so it follows the person
+  // when they swap radios. [MESHSAT-1908]
+  function contactAddressOnKind(c, kind) {
+    return (c.addresses || []).find(a => a.kind === kind) || null
+  }
+  const lxmfContacts = computed(() =>
+    (contacts.value || [])
+      .map(c => ({ contact: c, addr: contactAddressOnKind(c, 'RETICULUM') }))
+      .filter(x => x.addr)
+  )
+
   const unassigned = ref([])
   async function fetchUnassigned() {
     try {
@@ -2023,7 +2035,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
     fetchOOBConfig, setOOBConfig, fetchOOBPeers, createOOBPeer, updateOOBPeer, deleteOOBPeer,
     issueOOBBundle, exportOOBPeerKey, sendOOB, fetchOOBLog, fetchOOBTargets, fetchOOBAgent,
     contacts,
-    unassigned, fetchUnassigned, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
+    unassigned, fetchUnassigned, lxmfContacts, contactAddressOnKind, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
     addContactAddress, updateContactAddress, deleteContactAddress, fetchConversation,
     deliveries, deliveryStats, fetchDeliveries, fetchDeliveryStats, cancelDelivery, retryDelivery, fetchMessageDeliveries,
     topology, fetchTopology,

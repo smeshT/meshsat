@@ -624,6 +624,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/directory/contacts", s.handleCreateDirectoryContact)        // "add contact": a name; addresses follow
 		r.Delete("/directory/contacts/{id}", s.handleDeleteDirectoryContact) // a merge's last step
 		r.Patch("/directory/contacts/{id}", s.handleEditDirectoryContact)
+		r.Get("/directory/contacts/{id}/conversation", s.handleDirectoryContactConversation) // a DM thread with a named party
 		r.Post("/directory/contacts/{id}/addresses", s.handleAddDirectoryAddress)
 		// A local address only; the Hub's are its snapshot's [MESHSAT-1584]
 		r.Delete("/directory/contacts/{id}/addresses/{address_id}", s.handleDeleteDirectoryAddress)

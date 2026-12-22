@@ -23,6 +23,7 @@ import (
 // when the message carries one. [MESHSAT-1735]
 type lxmfSendRequest struct {
 	To         string              `json:"to"`         // lxmf.delivery hash, 32 hex
+	ContactID  string              `json:"contact_id"` // a directory contact with an LXMF address
 	Content    string              `json:"content"`    // message text
 	Title      string              `json:"title"`      // optional
 	Precedence string              `json:"precedence"` // optional delivery precedence
@@ -96,6 +97,23 @@ func (s *Server) handleLXMFSend(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, lxmfSendMaxBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
+	}
+	// A contact id is the durable way to name a party: the operator picked a
+	// person, not a hash, and the hash behind that person may be re-pointed
+	// when they replace a radio. It resolves to the contact's Reticulum
+	// address here, at send time, so the UI never has to know one.
+	// [MESHSAT-1908]
+	if req.ContactID != "" {
+		if req.To != "" {
+			writeError(w, http.StatusBadRequest, "send to a contact or to an address, not both")
+			return
+		}
+		addr, err := s.contactAddressOn(req.ContactID, "lxmf")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.To = addr
 	}
 	if b, err := hex.DecodeString(req.To); err != nil || len(b) != lxmf.DestLen {
 		writeError(w, http.StatusBadRequest, "to must be a 32-hex LXMF destination hash")

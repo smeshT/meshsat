@@ -161,7 +161,7 @@ const ruleForm = ref({
   nodes: [], portnums: [], keyword: '',
   addressees: [], addressee_input: '',
   sms_contacts: [],
-  lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '',
+  lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '',
   node_group: '', sender_group: '', portnum_group: '',
   rate_per_min: 0, rate_window_sec: 60,
   schedule_type: 'none', schedule_value: '',
@@ -176,13 +176,14 @@ function openNewRule() {
     nodes: [], portnums: [], keyword: '',
     addressees: [], addressee_input: '',
     sms_contacts: [],
-    lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '',
+    lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '',
     node_group: '', sender_group: '', portnum_group: '',
     rate_per_min: 0, rate_window_sec: 60,
     schedule_type: 'none', schedule_value: '',
     showAdvancedFilters: false
   }
   store.fetchLXMFPeers()
+  store.fetchContacts()
   showCreateRule.value = true
 }
 
@@ -258,7 +259,7 @@ function removeAddressee(call) {
 
 async function saveRule() {
   if (!ruleForm.value.interface_id || !ruleForm.value.name) return
-  if (forwardsToLXMF.value && ruleForm.value.lxmf_destinations.length === 0) return
+  if (forwardsToLXMF.value && ruleForm.value.lxmf_destinations.length === 0 && !ruleForm.value.destination_contact_id) return
   const filters = {}
   // Inline filters (direct node/portnum pickers)
   if (ruleForm.value.nodes && ruleForm.value.nodes.length > 0) filters.nodes = JSON.stringify(ruleForm.value.nodes)
@@ -284,6 +285,10 @@ async function saveRule() {
     fwdOpts.lxmf_destinations = [...ruleForm.value.lxmf_destinations]
     if (ruleForm.value.lxmf_title.trim()) fwdOpts.lxmf_title = ruleForm.value.lxmf_title.trim()
   }
+  // A contact is the durable party: the rule stores the id, and the address
+  // on the target bearer is resolved at dispatch, so replacing the radio
+  // does not strand the rule on a hash nobody answers. [MESHSAT-1908]
+  const destContact = ruleForm.value.destination_contact_id || '' 
 
   const payload = {
     interface_id: ruleForm.value.interface_id,
@@ -296,6 +301,7 @@ async function saveRule() {
     qos_level: ruleForm.value.qos_level,
     filters: JSON.stringify(filters),
     forward_options: JSON.stringify(fwdOpts),
+    destination_contact_id: destContact,
     rate_per_min: ruleForm.value.rate_per_min || 0,
     rate_window_sec: ruleForm.value.rate_window_sec || 60,
     schedule_type: ruleForm.value.schedule_type,
@@ -977,15 +983,24 @@ onUnmounted(() => {
 
           <!-- LXMF recipients (shown when forwarding to lxmf_0) [MESHSAT-1554] -->
           <div v-if="forwardsToLXMF" class="mb-3" data-testid="lxmf-recipients">
-            <label class="text-[10px] text-gray-600 mb-1 block">LXMF recipients: Sideband, CrossTalk, NomadNet or MeshChat users (at least one)</label>
-            <div v-if="(store.lxmfPeers || []).length > 0" class="flex flex-wrap gap-1.5 bg-gray-900 rounded border border-gray-700 p-2 max-h-32 overflow-y-auto">
-              <label v-for="peer in store.lxmfPeers" :key="peer.dest_hash"
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-[10px] text-gray-600 block">Send to a contact (a rule names one party)</label>
+              <button v-if="ruleForm.destination_contact_id" type="button"
+                @click="ruleForm.destination_contact_id = ''"
+                class="text-[10px] text-gray-500 hover:text-gray-300">clear</button>
+            </div>
+            <div v-if="store.lxmfContacts.length > 0" class="flex flex-wrap gap-1.5 bg-gray-900 rounded border border-gray-700 p-2 max-h-32 overflow-y-auto">
+              <label v-for="c in store.lxmfContacts" :key="c.contact.id"
                 class="flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors"
-                :class="ruleForm.lxmf_destinations.includes(peer.dest_hash) ? 'bg-teal-900/50 text-teal-300 border border-teal-700' : 'bg-gray-800 text-gray-400 border border-gray-700 hover:border-gray-600'">
-                <input type="checkbox" :value="peer.dest_hash" v-model="ruleForm.lxmf_destinations" class="rounded w-3 h-3" />
-                <span class="truncate max-w-[140px]">{{ peer.display_name || 'unnamed' }}</span>
-                <span class="font-mono text-[10px] text-gray-500">{{ peer.dest_hash.slice(0, 8) }}</span>
+                :class="ruleForm.destination_contact_id === c.contact.id ? 'bg-teal-900/50 text-teal-300 border border-teal-700' : 'bg-gray-800 text-gray-400 border border-gray-700 hover:border-gray-600'">
+                <input type="radio" :value="c.contact.id" v-model="ruleForm.destination_contact_id"
+                  @change="ruleForm.lxmf_destinations = [c.addr.value]" class="rounded w-3 h-3" />
+                <span class="truncate max-w-[140px]">{{ c.contact.display_name }}</span>
+                <span class="font-mono text-[10px] text-gray-500">{{ c.addr.value.slice(0, 8) }}</span>
               </label>
+            </div>
+            <div v-else class="text-xs text-gray-600 py-1">
+              No contact has an LXMF address yet. Attach one on the Peers page, or type an address below.
             </div>
             <div v-if="lxmfUnheard.length > 0" class="flex flex-wrap gap-1.5 mt-1.5">
               <span v-for="h in lxmfUnheard" :key="h"

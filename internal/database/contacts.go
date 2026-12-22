@@ -1,7 +1,9 @@
 package database
 
 import (
+	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // Contact represents a unified contact entity (person, hub, or device).
@@ -503,4 +505,64 @@ func (c *Contact) HasEncryptedAddress() bool {
 		}
 	}
 	return false
+}
+
+// GetMessagesWithParty returns the messages exchanged with one party on one
+// bearer, newest first. Both directions match: a DM is a conversation, so a
+// message the party sent and a message sent to the party belong to the same
+// thread.
+//
+// The party value is the address in the form it appears in messages: the
+// Reticulum addresses carry the "lxmf:" prefix in from_node/to_node, node ids
+// carry their "!" and are compared case-insensitively. [MESHSAT-1908]
+func (db *DB) GetMessagesWithParty(address, transport string, limit int) ([]UnifiedMessage, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	pattern := address
+	if transport == "reticulum" && !strings.HasPrefix(address, "lxmf:") {
+		pattern = "lxmf:" + address
+	}
+	if transport == "meshtastic" {
+		// Node ids are hex and may be stored in either case.
+		rows, err := db.Query(
+			`SELECT id, direction, from_node, COALESCE(decoded_text, ''), COALESCE(delivery_status, ''),
+			        CAST(COALESCE(rx_time, strftime('%s', created_at)) AS INTEGER)
+			   FROM messages
+			  WHERE transport = 'meshtastic'
+			    AND (LOWER(from_node) = LOWER(?) OR LOWER(to_node) = LOWER(?))
+			    AND COALESCE(decoded_text, '') != ''
+			  ORDER BY created_at DESC LIMIT ?`, pattern, pattern, limit)
+		if err != nil {
+			return nil, fmt.Errorf("conv meshtastic: %w", err)
+		}
+		defer rows.Close()
+		return scanUnified(rows, "meshtastic")
+	}
+	rows, err := db.Query(
+		`SELECT id, direction, from_node, COALESCE(decoded_text, ''), COALESCE(delivery_status, ''),
+		        CAST(COALESCE(rx_time, strftime('%s', created_at)) AS INTEGER)
+		   FROM messages
+		  WHERE (from_node = ? OR to_node = ?)
+		    AND COALESCE(decoded_text, '') != ''
+		  ORDER BY created_at DESC LIMIT ?`, pattern, pattern, limit)
+	if err != nil {
+		return nil, fmt.Errorf("conv %s: %w", transport, err)
+	}
+	defer rows.Close()
+	return scanUnified(rows, transport)
+}
+
+// scanUnified reads the six columns every conversation query selects.
+func scanUnified(rows *sql.Rows, transport string) ([]UnifiedMessage, error) {
+	var msgs []UnifiedMessage
+	for rows.Next() {
+		var m UnifiedMessage
+		if err := rows.Scan(&m.ID, &m.Direction, &m.Address, &m.Text, &m.Status, &m.Timestamp); err != nil {
+			return nil, err
+		}
+		m.Transport = transport
+		msgs = append(msgs, m)
+	}
+	return msgs, rows.Err()
 }
