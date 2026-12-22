@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -515,6 +516,23 @@ func (s *Server) handleRemovePeer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	addr := chi.URLParam(r, "addr")
+	// A peer address is host:port, and a colon in a path segment has to be
+	// percent-encoded to survive the request line. chi.URLParam returns the
+	// segment exactly as it was written, still encoded, so a delete for
+	// "host%3A4242" matched neither the live outbound map nor the persisted
+	// list: RemovePeer missed, the filter kept every entry, and the handler
+	// still answered 204. The peer stayed connected and came back on the next
+	// start, which is what made this look like it had regressed. [MESHSAT-1907]
+	if decoded, err := url.PathUnescape(addr); err == nil {
+		addr = decoded
+	} else {
+		writeError(w, http.StatusBadRequest, "invalid peer address")
+		return
+	}
+	if addr == "" {
+		writeError(w, http.StatusBadRequest, "peer address required")
+		return
+	}
 	s.tcpIface.RemovePeer(addr)
 
 	// Remove from persisted list
