@@ -1,17 +1,20 @@
 package api
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
 
 	"meshsat/internal/database"
+	"meshsat/internal/directory"
 	"meshsat/internal/engine"
 )
 
@@ -559,6 +562,10 @@ func (s *Server) handleCreateAccessRule(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "action is required")
 		return
 	}
+	if msg := validateRuleDestination(rule); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 
 	id, err := s.db.InsertAccessRule(&rule)
 	if err != nil {
@@ -595,6 +602,10 @@ func (s *Server) handleUpdateAccessRule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rule.ID = id
+	if msg := validateRuleDestination(rule); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 
 	if err := s.db.UpdateAccessRule(&rule); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1067,4 +1078,41 @@ func (s *Server) reloadAccessRules() {
 			log.Error().Err(err).Msg("failed to reload access rules")
 		}
 	}
+}
+
+// validateRuleDestination checks what can be known without having heard the
+// address: that it has the shape the target bearer reads. Whether a
+// destination exists is a delivery-time fact, not a save-time one, and an
+// operator writing a rule from their own address book is naming a party the
+// bridge may never have heard announce. Returns "" when the rule is usable.
+// [MESHSAT-1908]
+func validateRuleDestination(rule database.AccessRule) string {
+	if rule.DestinationContactID != "" {
+		// Resolved through the directory at dispatch; the contact's own
+		// addresses were checked when they were written.
+		return ""
+	}
+	dest := rule.Destination
+	if dest == "" || dest == "reply" || dest == "broadcast" {
+		return ""
+	}
+	// forward_to is an interface id ("lxmf_0"); the kind comes from its
+	// channel-type part, the same split the delivery worker makes.
+	channelType := rule.ForwardTo
+	if i := strings.LastIndex(channelType, "_"); i > 0 {
+		channelType = channelType[:i]
+	}
+	kind := engine.KindForChannelType(channelType)
+	switch kind {
+	case directory.KindReticulum:
+		if b, err := hex.DecodeString(dest); err != nil || len(b) != 16 {
+			return "destination must be a 32-hex LXMF destination hash for this bearer, got " + dest
+		}
+	case directory.KindMeshtastic:
+		id := strings.TrimPrefix(strings.ToLower(dest), "!")
+		if _, err := strconv.ParseUint(id, 16, 32); err != nil || len(id) > 8 || len(id) == 0 {
+			return "destination must be a !nodeid (1-8 hex digits) for this bearer, got " + dest
+		}
+	}
+	return ""
 }

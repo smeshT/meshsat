@@ -45,6 +45,11 @@ type AccessRule struct {
 	// on any bearer. Empty means no contact filter, which is every rule
 	// written before v92. [MESHSAT-1908]
 	SourceContactID string `db:"source_contact_id" json:"source_contact_id,omitempty"`
+	// DestinationContactID names the party a forwarded copy goes to,
+	// resolved through the directory. Set, it wins over Destination: the
+	// address on the target bearer comes from that contact, so a rule can
+	// address someone the bridge has never heard announce. [MESHSAT-1908]
+	DestinationContactID string `db:"destination_contact_id" json:"destination_contact_id,omitempty"`
 	// Destination says where the forwarded copy goes: "reply" (the sender of
 	// the message being forwarded), "broadcast" (no address), or a literal
 	// address on the target bearer. Empty keeps the behaviour of rules
@@ -298,12 +303,14 @@ func (db *DB) InsertAccessRule(r *AccessRule) (int64, error) {
 		(interface_id, direction, priority, name, enabled, action, forward_to, filters,
 		 filter_node_group, filter_sender_group, filter_portnum_group,
 		 schedule_type, schedule_config, forward_options,
-		 qos_level, rate_limit_per_min, rate_limit_window)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 qos_level, rate_limit_per_min, rate_limit_window,
+		 source_contact_id, destination, destination_contact_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.InterfaceID, r.Direction, r.Priority, r.Name, r.Enabled, r.Action, r.ForwardTo, r.Filters,
 		r.FilterNodeGroup, r.FilterSenderGroup, r.FilterPortnumGroup,
 		r.ScheduleType, r.ScheduleConfig, r.ForwardOptions,
-		r.QoSLevel, r.RateLimitPerMin, r.RateLimitWindow)
+		r.QoSLevel, r.RateLimitPerMin, r.RateLimitWindow,
+		r.SourceContactID, r.Destination, r.DestinationContactID)
 	if err != nil {
 		return 0, fmt.Errorf("insert access rule: %w", err)
 	}
@@ -316,12 +323,15 @@ func (db *DB) UpdateAccessRule(r *AccessRule) error {
 		interface_id=?, direction=?, priority=?, name=?, enabled=?, action=?, forward_to=?, filters=?,
 		filter_node_group=?, filter_sender_group=?, filter_portnum_group=?,
 		schedule_type=?, schedule_config=?, forward_options=?,
-		qos_level=?, rate_limit_per_min=?, rate_limit_window=?, updated_at=datetime('now')
+		qos_level=?, rate_limit_per_min=?, rate_limit_window=?,
+		source_contact_id=?, destination=?, destination_contact_id=?,
+		updated_at=datetime('now')
 		WHERE id=?`,
 		r.InterfaceID, r.Direction, r.Priority, r.Name, r.Enabled, r.Action, r.ForwardTo, r.Filters,
 		r.FilterNodeGroup, r.FilterSenderGroup, r.FilterPortnumGroup,
 		r.ScheduleType, r.ScheduleConfig, r.ForwardOptions,
-		r.QoSLevel, r.RateLimitPerMin, r.RateLimitWindow, r.ID)
+		r.QoSLevel, r.RateLimitPerMin, r.RateLimitWindow,
+		r.SourceContactID, r.Destination, r.DestinationContactID, r.ID)
 	if err != nil {
 		return fmt.Errorf("update access rule: %w", err)
 	}

@@ -20,6 +20,7 @@ import (
 	"meshsat/internal/channel"
 	"meshsat/internal/codec"
 	"meshsat/internal/database"
+	"meshsat/internal/directory"
 	"meshsat/internal/gateway"
 	"meshsat/internal/routing"
 	"meshsat/internal/rules"
@@ -664,6 +665,23 @@ func (d *Dispatcher) StopWorker(ifaceID string) {
 // decides" on a gateway, which is what such a rule did before: a gateway's
 // addresses come from forward_options. [MESHSAT-1908]
 func (d *Dispatcher) ruleDestinations(rule database.AccessRule, from, channelType string) []string {
+	// A contact reference wins over the literal: the operator named the
+	// party, so the address comes from that contact in the form the target
+	// bearer reads. Naming someone the bridge has never heard announce is
+	// the point of the field. [MESHSAT-1908]
+	if rule.DestinationContactID != "" {
+		if addr, err := d.contactAddressOn(rule.DestinationContactID, channelType); err == nil {
+			return []string{addr}
+		} else {
+			// Named a contact with no address on this bearer. Fail closed:
+			// sending unaddressed would put an addressed message on a
+			// public mesh, which is a privacy decision, not a fallback.
+			log.Warn().Err(err).Str("contact", rule.DestinationContactID).
+				Str("bearer", channelType).Str("rule", rule.Name).
+				Msg("access rule: destination contact has no address on this bearer, dropping")
+			return nil
+		}
+	}
 	switch rule.Destination {
 	case "broadcast":
 		// Said out loud, not inferred from an empty field.
@@ -674,12 +692,89 @@ func (d *Dispatcher) ruleDestinations(rule database.AccessRule, from, channelTyp
 		// adds nothing to it. Only a bearer that addresses one party per row
 		// can take the sender as its destination.
 		if isSingleDestinationBearer(channelType) && from != "" {
-			return []string{from}
+			if translated, ok := d.translateSender(from, channelType); ok {
+				return []string{translated}
+			}
+			log.Debug().Str("from", from).Str("bearer", channelType).
+				Msg("access rule: sender has no address on this bearer, unaddressed")
+			return []string{""}
 		}
 		return []string{""}
 	default:
 		return []string{rule.Destination}
 	}
+}
+
+// contactAddressOn is the address a contact carries on the bearer named by
+// channelType, in the form that bearer reads it. An address of another kind
+// is not a candidate: a Reticulum hash is not a node id. [MESHSAT-1908]
+func (d *Dispatcher) contactAddressOn(contactID, channelType string) (string, error) {
+	if d.recipientResolver == nil {
+		return "", fmt.Errorf("no directory resolver")
+	}
+	c, err := d.recipientResolver.Resolve(context.Background(), contactID)
+	if err != nil {
+		return "", fmt.Errorf("resolve contact %s: %w", contactID, err)
+	}
+	want := KindForChannelType(channelType)
+	for _, a := range c.Addresses {
+		if a.Kind != want {
+			continue
+		}
+		return contactDestination(a)
+	}
+	return "", fmt.Errorf("contact %s has no %s address", contactID, want)
+}
+
+// kindForChannelType maps a bearer to the address kind it carries.
+func KindForChannelType(channelType string) directory.Kind {
+	switch channelType {
+	case "lxmf":
+		return directory.KindReticulum
+	case "mesh", "meshtastic":
+		return directory.KindMeshtastic
+	case "aprs", "ax25", "kiss":
+		return directory.KindAPRS
+	}
+	return directory.Kind(channelType)
+}
+
+// senderOnContacts translates an inbound sender address into the address the
+// same party carries on the target bearer. An inbound LXMF sender is
+// "lxmf:<32 hex>", which no other bearer can address; if that address belongs
+// to a contact that also has an address on the target bearer, the copy is
+// addressed to it. Otherwise the sender is passed through unchanged, which is
+// today's behaviour for a single-bearer rule. [MESHSAT-1908]
+func (d *Dispatcher) translateSender(from, channelType string) (string, bool) {
+	if d.recipientResolver == nil {
+		return from, true
+	}
+	kind, value, ok := splitSenderAddress(from)
+	if !ok {
+		return from, true
+	}
+	if kind == KindForChannelType(channelType) {
+		return from, true
+	}
+	c, err := d.recipientResolver.FindByAddress(context.Background(), kind, value)
+	if err != nil || c == nil {
+		return from, true
+	}
+	if addr, err := d.contactAddressOn(c.ID, channelType); err == nil {
+		return addr, true
+	}
+	return from, true
+}
+
+// splitSenderAddress reads an inbound sender string as kind + value.
+func splitSenderAddress(from string) (directory.Kind, string, bool) {
+	if h, ok := strings.CutPrefix(from, "lxmf:"); ok {
+		return directory.KindReticulum, h, true
+	}
+	if strings.HasPrefix(from, "!") {
+		return directory.KindMeshtastic, from, true
+	}
+	return "", "", false
 }
 
 // isSingleDestinationBearer reports whether a bearer carries one addressed

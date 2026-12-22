@@ -117,6 +117,10 @@ var kindToChannelType = map[directory.Kind]string{
 type RecipientResolver interface {
 	Resolve(ctx context.Context, id string) (*directory.Contact, error)
 	GetPolicy(ctx context.Context, scope directory.PolicyScope, scopeID string) (*directory.DispatchPolicy, error)
+	// FindByAddress is how a rule turns an inbound sender address into the
+	// contact that owns it, so a cross-bearer forward can be addressed to
+	// that party's address on the target bearer. [MESHSAT-1908]
+	FindByAddress(ctx context.Context, k directory.Kind, value string) (*directory.Contact, error)
 }
 
 // SetRecipientResolver attaches a resolver so SendToRecipient can

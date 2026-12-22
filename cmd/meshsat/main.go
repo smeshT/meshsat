@@ -1388,6 +1388,23 @@ func main() {
 		// is the aspect to match, computed once rather than per announce.
 		lxmfNameHash := reticulum.ComputeNameHash(lxmf.DeliveryName)
 		lxmfContacts := &engine.DirectoryLXMFContacts{Store: directory.NewSQLStore(db.DB)}
+		var rnsStackNode *rns.Node
+		// The path table is restored from the database at startup, and a
+		// restored path fires no announce: without this pass a peer known
+		// from a previous run stays nameless until it announces again,
+		// which for a peer on a slow link can be hours. [MESHSAT-1908]
+		recordKnownLXMFPeers := func() {
+			for _, e := range rnsStackNode.Paths().All() {
+				if e.Announce == nil || e.Announce.NameHash != lxmfNameHash {
+					continue
+				}
+				dest := hex.EncodeToString(e.DestHash[:])
+				name := lxmf.ParseAnnounceAppData(e.Announce.AppData).DisplayName
+				if err := lxmfContacts.RecordPeer(context.Background(), dest, name); err != nil {
+					log.Debug().Err(err).Str("dest", dest).Msg("lxmf contact: known peer not recorded")
+				}
+			}
+		}
 		st, rErr := rnsstack.Build(ctx, rnsstack.Config{
 			Identity:         routingID,
 			Registry:         ifaceReg,
@@ -1438,7 +1455,9 @@ func main() {
 			log.Error().Err(rErr).Msg("rns node init failed, running legacy routing only")
 		} else {
 			rnsStack = st
+			rnsStackNode = st.Node
 			proc.SetRNSNode(st.Node)
+			go recordKnownLXMFPeers()
 			// A Reticulum message crossing the satellite (or another paid
 			// link with a policy) becomes an "rns_crossing" event, which the
 			// receipt printer prints so the hop is visible. [MESHSAT-1550]

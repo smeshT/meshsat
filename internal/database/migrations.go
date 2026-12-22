@@ -2053,8 +2053,24 @@ var migrations = []string{
 	//   anything else is a literal address on the target bearer ("!8c488501",
 	//               "KK7XYZ-9", a 32-hex LXMF hash)
 	//
+	// destination_contact_id names the party the copy goes to, resolved
+	// through the directory the way source_contact_id names the party it is
+	// for. It is what lets a rule address someone the bridge has never heard
+	// announce: the operator's address book supplies the identity, and the
+	// address on the target bearer comes from that contact. When set it wins
+	// over the literal, so a rule can carry both (a contact reference and a
+	// raw address to fall back to) without the literal being a silent fork.
+	//
 	// An empty destination keeps today's behaviour for rules already in a
 	// database, which is why the default is '' and not 'reply'. [MESHSAT-1908]
+	//
+	// The SQL is empty because ALTER TABLE ADD COLUMN has no "if not exists"
+	// and a duplicate errors: the columns are added by migrateRulesAddressing
+	// below, which checks first. The entry still has to exist, because
+	// migrate() walks this slice and calls postMigration[i+1] as it goes: a
+	// version with no entry is a hook that never runs and a database that
+	// silently stays behind. [MESHSAT-1908]
+	`SELECT 1;`,
 }
 
 // v92 adds two columns to access_rules. ALTER TABLE ADD COLUMN has no "if not
@@ -2066,6 +2082,7 @@ func migrateRulesAddressing(db *DB) error {
 	for _, c := range []struct{ name, ddl string }{
 		{"source_contact_id", `ALTER TABLE access_rules ADD COLUMN source_contact_id TEXT NOT NULL DEFAULT ''`},
 		{"destination", `ALTER TABLE access_rules ADD COLUMN destination TEXT NOT NULL DEFAULT ''`},
+		{"destination_contact_id", `ALTER TABLE access_rules ADD COLUMN destination_contact_id TEXT NOT NULL DEFAULT ''`},
 	} {
 		var have int
 		if err := db.Get(&have, `SELECT COUNT(*) FROM pragma_table_info('access_rules') WHERE name = ?`, c.name); err != nil {
