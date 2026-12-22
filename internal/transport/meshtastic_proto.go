@@ -1221,6 +1221,16 @@ func protoPacketToMeshMessage(pkt *ProtoMeshPacket) MeshMessage {
 		if pkt.Decoded.PortNum == PortNumRouting && len(pkt.Decoded.Payload) > 0 {
 			msg.Routing = parseRouting(pkt.Decoded.Payload)
 		}
+		// A NODEINFO_APP payload is a User submessage: the long name, short
+		// name, hardware model and role that identify the node. The parser
+		// already existed for the local radio's own row; without this the
+		// names of every other node on the mesh arrived in RawPayload and were
+		// never read, so nothing downstream could name a contact. [MESHSAT-1908]
+		if pkt.Decoded.PortNum == PortNumNodeInfo && len(pkt.Decoded.Payload) > 0 {
+			if u, uerr := parseUser(pkt.Decoded.Payload); uerr == nil {
+				msg.User = u
+			}
+		}
 		if len(pkt.Decoded.Payload) > 0 {
 			msg.RawPayload = make([]byte, len(pkt.Decoded.Payload))
 			copy(msg.RawPayload, pkt.Decoded.Payload)

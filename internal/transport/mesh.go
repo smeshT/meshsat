@@ -69,6 +69,12 @@ type MeshMessage struct {
 	PKIEncrypted bool         `json:"pki_encrypted,omitempty"` // uses PKI (not channel) encryption
 	Routing      *RoutingInfo `json:"routing,omitempty"`       // parsed ROUTING_APP data (ACK/NAK/error)
 
+	// User is the node's identity, parsed from a NODEINFO_APP payload: the
+	// long and short names, hardware model and role. Nil for every other
+	// portnum. Set by the transport so the address book can name a node
+	// without re-parsing a payload it never received. [MESHSAT-1908]
+	User *ProtoUser `json:"user,omitempty"`
+
 	// RawPayload carries the binary payload for non-text portnums (e.g. PRIVATE_APP).
 	// Used by the routing subsystem to process announce, link, and keepalive packets.
 	RawPayload []byte `json:"raw_payload,omitempty"`

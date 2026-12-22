@@ -687,6 +687,22 @@ func (p *Processor) handleMessage(event transport.MeshEvent) {
 
 	log.Debug().Uint32("packet_id", msg.ID).Str("portnum", msg.PortNumName).Msg("message persisted")
 
+	// A node that announced itself is a node this kit can address. Record it
+	// in the address book so a phone's LXMF client can DM it by name and the
+	// send path has a !nodeid to put on the wire. Only radio traffic: a node
+	// heard through a gateway was not heard by this radio. [MESHSAT-1908]
+	if msg.User != nil && msg.PortNum == transport.PortNumNodeInfo {
+		nodeID := fmt.Sprintf("!%08x", msg.From)
+		if msg.User.ID != "" {
+			nodeID = msg.User.ID
+		}
+		if _, cerr := p.db.UpsertMeshtasticContact(nodeID, msg.User.LongName, msg.User.ShortName); cerr != nil {
+			log.Warn().Err(cerr).Str("node", nodeID).Msg("failed to record meshtastic contact")
+		} else {
+			log.Debug().Str("node", nodeID).Str("name", msg.User.LongName).Msg("meshtastic contact recorded")
+		}
+	}
+
 	// Route PRIVATE_APP packets to the routing subsystem (announces, links, keepalives)
 	if msg.PortNum == transport.PortNumPrivate && len(msg.RawPayload) > 0 {
 		p.handleRoutingPacket(event, msg.RawPayload, "mesh_0")
