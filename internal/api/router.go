@@ -616,10 +616,13 @@ func (s *Server) Router() http.Handler {
 		r.Post("/directory/import/vcard", s.handleImportVCard)
 		r.Post("/directory/import/csv", s.handleImportCSV)
 		r.Get("/directory/export/vcard", s.handleExportVCard)
-		r.Get("/directory/contacts", s.handleListDirectoryContacts) // the contacts send-to-contact resolves [MESHSAT-1584]
-		r.Get("/directory/policies", s.handleListDirectoryPolicies) // what each dispatch policy does [MESHSAT-1584]
-		r.Get("/directory/groups", s.handleListDirectoryGroups)     // the Hub's teams and the bridge's own (C7) [MESHSAT-1584]
-		r.Get("/directory/state", s.handleDirectoryState)           // what the bridge applied of its Hub's directory [MESHSAT-1584]
+		r.Get("/directory/contacts", s.handleListDirectoryContacts)          // the contacts send-to-contact resolves [MESHSAT-1584]
+		r.Get("/directory/policies", s.handleListDirectoryPolicies)          // what each dispatch policy does [MESHSAT-1584]
+		r.Get("/directory/groups", s.handleListDirectoryGroups)              // the Hub's teams and the bridge's own (C7) [MESHSAT-1584]
+		r.Get("/directory/state", s.handleDirectoryState)                    // what the bridge applied of its Hub's directory [MESHSAT-1584]
+		r.Get("/directory/unassigned", s.handleListUnassigned)               // heard, namable, not yet a person
+		r.Post("/directory/contacts", s.handleCreateDirectoryContact)        // "add contact": a name; addresses follow
+		r.Delete("/directory/contacts/{id}", s.handleDeleteDirectoryContact) // a merge's last step
 		r.Patch("/directory/contacts/{id}", s.handleEditDirectoryContact)
 		r.Post("/directory/contacts/{id}/addresses", s.handleAddDirectoryAddress)
 		// A local address only; the Hub's are its snapshot's [MESHSAT-1584]
