@@ -161,7 +161,7 @@ const ruleForm = ref({
   nodes: [], portnums: [], keyword: '',
   addressees: [], addressee_input: '',
   sms_contacts: [],
-  lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '',
+  lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '', destination: '',
   node_group: '', sender_group: '', portnum_group: '',
   rate_per_min: 0, rate_window_sec: 60,
   schedule_type: 'none', schedule_value: '',
@@ -176,7 +176,7 @@ function openNewRule() {
     nodes: [], portnums: [], keyword: '',
     addressees: [], addressee_input: '',
     sms_contacts: [],
-    lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '',
+    lxmf_destinations: [], lxmf_title: '', lxmf_dest_input: '', destination_contact_id: '', destination: '',
     node_group: '', sender_group: '', portnum_group: '',
     rate_per_min: 0, rate_window_sec: 60,
     schedule_type: 'none', schedule_value: '',
@@ -302,6 +302,7 @@ async function saveRule() {
     filters: JSON.stringify(filters),
     forward_options: JSON.stringify(fwdOpts),
     destination_contact_id: destContact,
+    destination: ruleForm.value.destination || '',
     rate_per_min: ruleForm.value.rate_per_min || 0,
     rate_window_sec: ruleForm.value.rate_window_sec || 60,
     schedule_type: ruleForm.value.schedule_type,
@@ -606,6 +607,8 @@ const knownNodes = computed(() => {
 const LXMF_HASH = /^[0-9a-f]{32}$/
 const forwardsToLXMF = computed(() => ruleForm.value.action === 'forward' && (ruleForm.value.forward_to || '').startsWith('lxmf'))
 const readsFromLXMF = computed(() => (ruleForm.value.interface_id || '').startsWith('lxmf'))
+// A mesh forward target takes a contact's node id as its destination.
+const forwardsToMesh = computed(() => ruleForm.value.action === 'forward' && (ruleForm.value.forward_to || '').startsWith('mesh'))
 const lxmfPeerName = (hash) => {
   const p = (store.lxmfPeers || []).find(x => x.dest_hash === hash)
   return p && p.display_name ? p.display_name : ''
@@ -964,6 +967,35 @@ onUnmounted(() => {
             <p v-else class="text-[10px] text-gray-600">
               Only frames whose addressee is one of these. Empty means any addressee.
             </p>
+          </div>
+
+          <!-- Meshtastic recipient (shown when forwarding to a mesh interface).
+               A rule names one party on the target bearer, the same as LXMF:
+               the contact is the durable reference, the node id is what this
+               bearer reads. [MESHSAT-1908] -->
+          <div v-if="forwardsToMesh" class="mb-3" data-testid="mesh-recipient">
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-[10px] text-gray-600 block">Send to a contact on this mesh (empty = broadcast)</label>
+              <button v-if="ruleForm.destination_contact_id" type="button"
+                @click="ruleForm.destination_contact_id = ''"
+                class="text-[10px] text-gray-500 hover:text-gray-300">clear</button>
+            </div>
+            <div v-if="store.meshContacts.length > 0" class="flex flex-wrap gap-1.5 bg-gray-900 rounded border border-gray-700 p-2 max-h-32 overflow-y-auto">
+              <label v-for="c in store.meshContacts" :key="c.contact.id"
+                class="flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer transition-colors"
+                :class="ruleForm.destination_contact_id === c.contact.id ? 'bg-teal-900/50 text-teal-300 border border-teal-700' : 'bg-gray-800 text-gray-400 border border-gray-700 hover:border-gray-600'">
+                <input type="radio" :value="c.contact.id" v-model="ruleForm.destination_contact_id"
+                  @change="ruleForm.destination = c.addr.value" class="rounded w-3 h-3" />
+                <span class="truncate max-w-[140px]">{{ c.contact.display_name }}</span>
+                <span class="font-mono text-[10px] text-gray-500">{{ c.addr.value }}</span>
+              </label>
+            </div>
+            <div v-else class="text-xs text-gray-600 py-1">
+              No contact has a Meshtastic address yet. Attach one on the Peers page.
+            </div>
+            <div v-if="ruleForm.destination" class="text-[10px] text-gray-500 mt-1">
+              Destination: <span class="font-mono text-gray-400">{{ ruleForm.destination }}</span>
+            </div>
           </div>
 
           <!-- SMS Contact picker (shown when forwarding to cellular) -->

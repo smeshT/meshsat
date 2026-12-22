@@ -1190,6 +1190,14 @@ export const useMeshsatStore = defineStore('meshsat', () => {
       .filter(x => x.addr)
   )
 
+  // The same party on a Meshtastic bearer: a rule that forwards to a mesh
+  // interface names a contact too, and the node id comes from that contact.
+  const meshContacts = computed(() =>
+    (contacts.value || [])
+      .map(c => ({ contact: c, addr: contactAddressOnKind(c, 'MESHTASTIC') }))
+      .filter(x => x.addr)
+  )
+
   const unassigned = ref([])
   async function fetchUnassigned() {
     try {
@@ -2035,7 +2043,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
     fetchOOBConfig, setOOBConfig, fetchOOBPeers, createOOBPeer, updateOOBPeer, deleteOOBPeer,
     issueOOBBundle, exportOOBPeerKey, sendOOB, fetchOOBLog, fetchOOBTargets, fetchOOBAgent,
     contacts,
-    unassigned, fetchUnassigned, lxmfContacts, contactAddressOnKind, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
+    unassigned, fetchUnassigned, lxmfContacts, meshContacts, contactAddressOnKind, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
     addContactAddress, updateContactAddress, deleteContactAddress, fetchConversation,
     deliveries, deliveryStats, fetchDeliveries, fetchDeliveryStats, cancelDelivery, retryDelivery, fetchMessageDeliveries,
     topology, fetchTopology,

@@ -1098,9 +1098,18 @@ func validateRuleDestination(rule database.AccessRule) string {
 	}
 	// forward_to is an interface id ("lxmf_0"); the kind comes from its
 	// channel-type part, the same split the delivery worker makes.
+	//
+	// The split is at the last underscore, not the first: an interface id is
+	// "<type>_<n>", and a bearer type can itself contain an underscore, so
+	// taking everything before the first one yields "wifi" for "wifi_ibss_0".
 	channelType := rule.ForwardTo
 	if i := strings.LastIndex(channelType, "_"); i > 0 {
 		channelType = channelType[:i]
+	}
+	// A mesh interface may be declared as either "mesh" or "meshtastic";
+	// both carry a node id, so both must accept one.
+	if channelType == "meshtastic" {
+		channelType = "mesh"
 	}
 	kind := engine.KindForChannelType(channelType)
 	switch kind {
