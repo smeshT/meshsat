@@ -1164,16 +1164,20 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   const contacts = ref([])
   const activeConversation = ref([])
 
+  // The directory store is the one every send path resolves against:
+  // send-to-contact, and now rule dispatch. The legacy /contacts table it
+  // used to read holds no rows, so this page showed an empty list while the
+  // bridge knew thirteen parties. [MESHSAT-1908]
   async function fetchContacts() {
     try {
-      contacts.value = await api.get('/contacts')
+      contacts.value = await api.get('/directory/contacts')
     } catch (e) { error.value = e.message }
   }
 
   async function createContact(payload) {
     error.value = null
     try {
-      const res = await api.post('/contacts', payload)
+      const res = await api.post('/directory/contacts', payload)
       await fetchContacts()
       return res
     } catch (e) { error.value = e.message; throw e }
@@ -1182,7 +1186,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   async function updateContact(id, payload) {
     error.value = null
     try {
-      await api.put(`/contacts/${id}`, payload)
+      await api.patch(`/directory/contacts/${id}`, payload)
       await fetchContacts()
     } catch (e) { error.value = e.message; throw e }
   }
@@ -1190,7 +1194,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   async function deleteContact(id) {
     error.value = null
     try {
-      await api.del(`/contacts/${id}`)
+      await api.del(`/directory/contacts/${id}`)
       await fetchContacts()
     } catch (e) { error.value = e.message; throw e }
   }
@@ -1198,7 +1202,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   async function addContactAddress(contactId, payload) {
     error.value = null
     try {
-      const res = await api.post(`/contacts/${contactId}/addresses`, payload)
+      const res = await api.post(`/directory/contacts/${contactId}/addresses`, payload)
       await fetchContacts()
       return res
     } catch (e) { error.value = e.message; throw e }
@@ -1207,7 +1211,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   async function updateContactAddress(contactId, addrId, payload) {
     error.value = null
     try {
-      await api.put(`/contacts/${contactId}/addresses/${addrId}`, payload)
+      await api.patch(`/directory/contacts/${contactId}/addresses/${addrId}`, payload)
       await fetchContacts()
     } catch (e) { error.value = e.message; throw e }
   }
@@ -1215,7 +1219,7 @@ export const useMeshsatStore = defineStore('meshsat', () => {
   async function deleteContactAddress(contactId, addrId) {
     error.value = null
     try {
-      await api.del(`/contacts/${contactId}/addresses/${addrId}`)
+      await api.del(`/directory/contacts/${contactId}/addresses/${addrId}`)
       await fetchContacts()
     } catch (e) { error.value = e.message; throw e }
   }

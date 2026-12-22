@@ -22,23 +22,40 @@ const activeContactId = ref(null) // selected contact for conversation view
 const conversationMessages = ref([])
 const convLoading = ref(false)
 const showAddAddress = ref(false)
-const addressForm = ref({ type: 'sms', address: '', label: '', encryption_key: '', is_primary: false, auto_fwd: false })
+// The directory's address shape: a kind, a value, a label, and a rank
+// that says which address to prefer. Keys live on the contact, not the
+// address, so there is no key field here. [MESHSAT-1908]
+const addressKinds = ['MESHTASTIC', 'RETICULUM', 'APRS', 'SMS']
+const addressForm = ref({ kind: 'MESHTASTIC', value: '', label: '', primary_rank: 1 })
+// What the value field expects, per bearer, so the shape is obvious
+// before a save fails.
+const addressPlaceholder = computed(() => ({
+  MESHTASTIC: '!8c488501',
+  RETICULUM:  '0e66bf1e29792d9e95317f196a67ee0d',
+  APRS:       'KK7XYZ-9',
+  SMS:        '+15551234567'
+}[addressForm.value.kind] || 'address'))
 const editingAddress = ref(null)
 const convCompose = ref({ text: '', transport: '' })
 
 const activeContact = computed(() => (store.contacts || []).find(c => c.id === activeContactId.value))
 
+// The directory names a bearer MESHTASTIC/RETICULUM/APRS/SMS; the colours
+// below were keyed on the older lowercase names. [MESHSAT-1908]
 const transportBadgeClass = {
-  sms: 'bg-sky-900/40 text-sky-400',
-  mesh: 'bg-emerald-900/40 text-emerald-400',
-  iridium: 'bg-amber-900/40 text-amber-400',
-  webhook: 'bg-purple-900/40 text-purple-400',
-  mqtt: 'bg-indigo-900/40 text-indigo-400',
-  zigbee: 'bg-lime-900/40 text-lime-400',
+  MESHTASTIC: 'bg-emerald-900/40 text-emerald-400',
+  RETICULUM:  'bg-violet-900/40 text-violet-400',
+  APRS:       'bg-teal-900/40 text-teal-400',
+  SMS:        'bg-sky-900/40 text-sky-400',
+  IRIDIUM:    'bg-amber-900/40 text-amber-400',
+  WEBHOOK:    'bg-purple-900/40 text-purple-400',
+  MQTT:       'bg-indigo-900/40 text-indigo-400',
+  ZIGBEE:     'bg-lime-900/40 text-lime-400'
 }
 
-function transportBadge(type) {
-  return transportBadgeClass[type] || 'bg-gray-700/40 text-gray-400'
+function transportBadge(kind) {
+  const k = String(kind || '').toUpperCase()
+  return transportBadgeClass[k] || 'bg-gray-700/40 text-gray-400'
 }
 
 function openNewUnifiedContact() {
@@ -75,18 +92,18 @@ async function deleteUnifiedContact(id) {
 
 function openAddAddress(contactId) {
   editingAddress.value = null
-  addressForm.value = { type: 'sms', address: '', label: '', encryption_key: '', is_primary: false, auto_fwd: false }
+  addressForm.value = { kind: 'MESHTASTIC', value: '', label: '', primary_rank: 1 }
   showAddAddress.value = contactId
 }
 
 function openEditAddress(addr) {
   editingAddress.value = addr.id
-  addressForm.value = { type: addr.type, address: addr.address, label: addr.label, encryption_key: addr.encryption_key || '', is_primary: !!addr.is_primary, auto_fwd: !!addr.auto_fwd }
+  addressForm.value = { kind: addr.kind || 'MESHTASTIC', value: addr.value || '', label: addr.label || '', primary_rank: addr.primary_rank ?? 1 }
   showAddAddress.value = addr.contact_id
 }
 
 async function saveAddress() {
-  if (!addressForm.value.type || !addressForm.value.address) return
+  if (!addressForm.value.kind || !addressForm.value.value) return
   try {
     if (editingAddress.value) {
       await store.updateContactAddress(showAddAddress.value, editingAddress.value, addressForm.value)
@@ -122,9 +139,9 @@ async function sendConvMessage() {
 
   try {
     if (convCompose.value.transport === 'sms') {
-      await store.sendSMS(addr.address, convCompose.value.text.trim())
+      await store.sendSMS(addr.value, convCompose.value.text.trim())
     } else if (convCompose.value.transport === 'mesh') {
-      await store.sendMessage({ to: addr.address, text: convCompose.value.text.trim() })
+      await store.sendMessage({ to: addr.value, text: convCompose.value.text.trim() })
     }
     convCompose.value.text = ''
     // Refresh conversation
@@ -372,8 +389,8 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
             <div class="text-sm font-medium text-gray-200">{{ activeContact.display_name }}</div>
             <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
               <span v-for="addr in activeContact.addresses" :key="addr.id"
-                class="text-[9px] px-1.5 py-px rounded font-mono" :class="transportBadge(addr.type)">
-                {{ addr.type.toUpperCase() }}: {{ addr.address }}
+                class="text-[9px] px-1.5 py-px rounded font-mono" :class="transportBadge(addr.kind)">
+                {{ addr.kind.toUpperCase() }}: {{ addr.value }}
               </span>
             </div>
           </div>
@@ -384,10 +401,10 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
         <div class="flex items-center gap-2 mb-3 shrink-0 flex-wrap">
           <div v-for="addr in activeContact.addresses" :key="addr.id"
             class="flex items-center gap-1 px-2 py-1 rounded bg-gray-800/50 border border-gray-700/40 text-[10px]">
-            <span class="font-mono" :class="transportBadge(addr.type)">{{ addr.type }}</span>
-            <span class="text-gray-400">{{ addr.address }}</span>
+            <span class="font-mono" :class="transportBadge(addr.kind)">{{ addr.kind }}</span>
+            <span class="text-gray-400">{{ addr.value }}</span>
             <span v-if="addr.label" class="text-gray-600">({{ addr.label }})</span>
-            <span v-if="addr.encryption_key" class="text-amber-400/70" title="Encrypted">ENC</span>
+            <span v-if="addr.subvalue" class="text-amber-400/70" title="Has a sub-address">ENC</span>
             <button @click="openEditAddress(addr)" class="text-gray-600 hover:text-gray-300 ml-1">Edit</button>
             <button @click="removeAddress(activeContact.id, addr.id)" class="text-gray-600 hover:text-red-400">x</button>
           </div>
@@ -401,13 +418,13 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
           <div class="grid grid-cols-4 gap-2">
             <div>
               <label class="text-[10px] text-gray-500 mb-0.5 block">Type</label>
-              <select v-model="addressForm.type" class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200">
-                <option v-for="t in ['sms','mesh','iridium','webhook','mqtt','zigbee']" :key="t" :value="t">{{ t }}</option>
+              <select v-model="addressForm.kind" class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200">
+                <option v-for="k in addressKinds" :key="k" :value="k">{{ k }}</option>
               </select>
             </div>
             <div>
               <label class="text-[10px] text-gray-500 mb-0.5 block">Address</label>
-              <input v-model="addressForm.address" type="text" :placeholder="addressForm.type === 'sms' ? '+31612345678' : addressForm.type === 'mesh' ? '!abcd1234' : 'address'"
+              <input v-model="addressForm.value" type="text" :placeholder="addressPlaceholder"
                 class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
             </div>
             <div>
@@ -415,18 +432,10 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
               <input v-model="addressForm.label" type="text" placeholder="e.g. Personal cell"
                 class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
             </div>
-            <div>
-              <label class="text-[10px] text-gray-500 mb-0.5 block">Encryption Key (hex)</label>
-              <input v-model="addressForm.encryption_key" type="text" placeholder="Optional AES key"
-                class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
-            </div>
           </div>
           <div class="flex items-center gap-4 mt-2">
             <label class="flex items-center gap-1 text-[10px] text-gray-400">
-              <input v-model="addressForm.is_primary" type="checkbox" class="rounded bg-gray-900 border-gray-700" /> Primary
-            </label>
-            <label class="flex items-center gap-1 text-[10px] text-gray-400">
-              <input v-model="addressForm.auto_fwd" type="checkbox" class="rounded bg-gray-900 border-gray-700" /> Auto-forward
+              <input :checked="addressForm.primary_rank === 0" @change="addressForm.primary_rank = $event.target.checked ? 0 : 1" type="checkbox" class="rounded bg-gray-900 border-gray-700" /> Primary
             </label>
             <div class="flex-1"></div>
             <button @click="showAddAddress = false" class="px-2 py-1 text-[10px] rounded bg-gray-700/50 text-gray-400 hover:text-gray-200">Cancel</button>
@@ -467,8 +476,8 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
         <div class="flex items-center gap-2 pt-3 border-t border-gray-700/50 shrink-0">
           <select v-model="convCompose.transport"
             class="w-24 px-2 py-1.5 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-300 focus:outline-none">
-            <option v-for="addr in activeContact.addresses" :key="addr.id" :value="addr.type">
-              {{ addr.type.toUpperCase() }}
+            <option v-for="addr in activeContact.addresses" :key="addr.id" :value="addr.kind">
+              {{ addr.kind.toUpperCase() }}
             </option>
           </select>
           <input v-model="convCompose.text" type="text" placeholder="Type a message..."
@@ -544,9 +553,9 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
                 <!-- Address tags -->
                 <div class="flex items-center gap-1.5 mt-1 flex-wrap">
                   <span v-for="addr in c.addresses" :key="addr.id"
-                    class="text-[9px] px-1.5 py-px rounded font-mono" :class="transportBadge(addr.type)">
-                    {{ addr.type.toUpperCase() }}: {{ addr.address }}
-                    <span v-if="addr.encryption_key" class="text-amber-400/70 ml-0.5">ENC</span>
+                    class="text-[9px] px-1.5 py-px rounded font-mono" :class="transportBadge(addr.kind)">
+                    {{ addr.kind.toUpperCase() }}: {{ addr.value }}
+                    <span v-if="addr.subvalue" class="text-amber-400/70 ml-0.5">ENC</span>
                   </span>
                   <span v-if="!c.addresses?.length" class="text-[9px] text-gray-600 italic">no addresses</span>
                 </div>
@@ -574,23 +583,18 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
                 <div class="grid grid-cols-4 gap-2">
                   <div>
                     <label class="text-[10px] text-gray-500 mb-0.5 block">Type</label>
-                    <select v-model="addressForm.type" class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200">
-                      <option v-for="t in ['sms','mesh','iridium','webhook','mqtt','zigbee']" :key="t" :value="t">{{ t }}</option>
+                    <select v-model="addressForm.kind" class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200">
+                      <option v-for="k in addressKinds" :key="k" :value="k">{{ k }}</option>
                     </select>
                   </div>
                   <div>
                     <label class="text-[10px] text-gray-500 mb-0.5 block">Address</label>
-                    <input v-model="addressForm.address" type="text" placeholder="address"
+                    <input v-model="addressForm.value" type="text" :placeholder="addressPlaceholder"
                       class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
                   </div>
                   <div>
                     <label class="text-[10px] text-gray-500 mb-0.5 block">Label</label>
                     <input v-model="addressForm.label" type="text" placeholder="label"
-                      class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
-                  </div>
-                  <div>
-                    <label class="text-[10px] text-gray-500 mb-0.5 block">Encryption Key</label>
-                    <input v-model="addressForm.encryption_key" type="text" placeholder="hex key"
                       class="w-full px-2 py-1 rounded bg-gray-900/60 border border-gray-700 text-xs text-gray-200 focus:outline-none focus:border-teal-600" />
                   </div>
                 </div>
