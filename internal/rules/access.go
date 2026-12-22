@@ -55,14 +55,62 @@ type AccessMatchResult struct {
 	ForwardTo string // resolved interface ID (e.g. "iridium_0")
 }
 
+// ContactAddresses resolves a directory contact's addresses: every bearer's
+// form of it, so a rule that names a contact matches a message from that
+// contact whatever interface the message arrived on. The evaluator takes this
+// as a function rather than importing the directory, so the rules package
+// keeps no dependency on storage it does not own. [MESHSAT-1908]
+type ContactAddresses func(contactID string) ([]string, bool)
+
 // AccessEvaluator evaluates v0.3.0 access rules for ingress/egress decisions.
 // Cisco ASA-style: implicit deny — if no rule matches, the message is dropped.
 type AccessEvaluator struct {
-	mu     sync.RWMutex
-	rules  []database.AccessRule
-	rates  map[int64]*ratelimit.TokenBucket
-	groups map[string][]string // object group ID → resolved members
-	db     *database.DB
+	mu        sync.RWMutex
+	rules     []database.AccessRule
+	rates     map[int64]*ratelimit.TokenBucket
+	groups    map[string][]string // object group ID → resolved members
+	db        *database.DB
+	addresses ContactAddresses // nil until SetContactAddresses; then a rule
+	// naming a contact matches only when that contact's addresses are known
+}
+
+// SetContactAddresses installs the resolver a rule's source_contact_id needs.
+// Without it a rule that names a contact matches nothing: the alternative,
+// matching everything, would forward for a contact that was never identified.
+func (e *AccessEvaluator) SetContactAddresses(fn ContactAddresses) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.addresses = fn
+}
+
+// matchSourceContact answers whether the inbound sender is one of the
+// contact's addresses. A rule without source_contact_id matches every sender,
+// which is what every pre-v92 rule does. Address comparison is case and "!"
+// insensitive: a mesh node id arrives as "!8c488501" and an operator may have
+// stored "8c488501".
+func (e *AccessEvaluator) matchSourceContact(rule database.AccessRule, msg RouteMessage) bool {
+	if rule.SourceContactID == "" {
+		return true
+	}
+	if e.addresses == nil {
+		log.Debug().Int64("rule_id", rule.ID).Str("contact", rule.SourceContactID).
+			Msg("access rule: names a contact but no address resolver is installed")
+		return false
+	}
+	known, ok := e.addresses(rule.SourceContactID)
+	if !ok {
+		return false
+	}
+	from := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(msg.From), "!"))
+	if from == "" {
+		return false
+	}
+	for _, a := range known {
+		if strings.ToLower(strings.TrimPrefix(strings.TrimSpace(a), "!")) == from {
+			return true
+		}
+	}
+	return false
 }
 
 // NewAccessEvaluator creates a new access rule evaluator.
@@ -202,6 +250,13 @@ func (e *AccessEvaluator) evaluate(interfaceID, direction string, msg RouteMessa
 					Strs("visited", msg.Visited).Msg("access rule: loop prevented (visited set)")
 				continue
 			}
+		}
+
+		// The contact this rule is for. Checked before the filters because
+		// it is the coarsest test: every other filter is a refinement of
+		// "this message is from that party". [MESHSAT-1908]
+		if !e.matchSourceContact(rule, msg) {
+			continue
 		}
 
 		// Evaluate filters

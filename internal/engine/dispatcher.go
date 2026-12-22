@@ -656,6 +656,43 @@ func (d *Dispatcher) StopWorker(ifaceID string) {
 	log.Info().Str("interface", ifaceID).Msg("delivery worker stopped (state change)")
 }
 
+// ruleDestinations is where a rule's forwarded copy goes, before any bearer
+// that builds its own list has its say.
+//
+// Empty is every rule written before v92. It means "the sender" on a bearer
+// that addresses one party (mesh, a station frame, LXMF), and "the bearer
+// decides" on a gateway, which is what such a rule did before: a gateway's
+// addresses come from forward_options. [MESHSAT-1908]
+func (d *Dispatcher) ruleDestinations(rule database.AccessRule, from, channelType string) []string {
+	switch rule.Destination {
+	case "broadcast":
+		// Said out loud, not inferred from an empty field.
+		return []string{""}
+	case "reply", "":
+		// A gateway (cellular, iridium, cell) carries many parties per row
+		// and builds its own list from forward_options, so the rule's field
+		// adds nothing to it. Only a bearer that addresses one party per row
+		// can take the sender as its destination.
+		if isSingleDestinationBearer(channelType) && from != "" {
+			return []string{from}
+		}
+		return []string{""}
+	default:
+		return []string{rule.Destination}
+	}
+}
+
+// isSingleDestinationBearer reports whether a bearer carries one addressed
+// party per row, so a rule can name it. A gateway is the opposite: it expands
+// one row into the addresses its forward_options lists.
+func isSingleDestinationBearer(channelType string) bool {
+	switch channelType {
+	case "lxmf", "aprs", "ax25", "kiss", "mesh", "meshtastic":
+		return true
+	}
+	return false
+}
+
 // DispatchAccess evaluates v0.3.0 access rules for a message arriving on an interface.
 // Returns the number of deliveries created. Uses interface IDs for routing.
 // isTextBearer reports whether a channel type carries human text on the
@@ -1014,7 +1051,16 @@ func (d *Dispatcher) dispatchAccess(sourceInterface string, msg rules.RouteMessa
 		// phone to name, one row without an address goes in and ends
 		// "no recipient" in the ledger, where the operator sees it.
 		// [MESHSAT-1557]
-		destinations := []string{""}
+		// Where this rule's copy goes. Before v92 the answer was always ""
+		// and a mesh row with no address left the radio as a broadcast to
+		// the whole channel, which is how a forwarded text reached every
+		// node on the air and none of the parties. [MESHSAT-1908]
+		//
+		// A gateway bearer builds its own destination list from
+		// forward_options (sms_contacts, cell_destinations, the phones that
+		// texted in), and the rule's field does not add to it: a gateway
+		// addresses several parties by design, not one.
+		destinations := d.ruleDestinations(m.Rule, msg.From, channelType)
 		if channelType == "cell" {
 			if dests := d.cellDestinations(destInterface, fwdOpts); len(dests) > 0 {
 				destinations = dests

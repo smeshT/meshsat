@@ -2032,6 +2032,53 @@ var migrations = []string{
 	// written before each redaction, records that the rows verified intact.
 	// [MESHSAT-1137]
 	`ALTER TABLE audit_log ADD COLUMN redacted_at TEXT;`,
+	// v92: a rule names who it forwards for and where the copy goes.
+	//
+	// Until now a rule carried a source filter (channels, nodes, portnums,
+	// keyword) and a target interface, never a recipient: dispatchAccess built
+	// every row with Destination "", so a mesh rule's text left as a broadcast
+	// to the whole channel, and a station frame's reply-to-sender worked only
+	// because nothing else was available. A bridge that can be addressed by a
+	// human (send-to-contact) but not by a rule is half a bridge.
+	//
+	// source_contact_id is the directory contact the rule is for: the rule
+	// matches when the inbound sender is one of that contact's addresses,
+	// whatever bearer the address belongs to.
+	//
+	// destination says where the copy goes:
+	//   'reply'     the sender of the message being forwarded (default; what
+	//               a bridge does, and what the code did implicitly before)
+	//   'broadcast' no address, the bearer's own broadcast (explicit, not the
+	//               silent outcome of an empty field)
+	//   anything else is a literal address on the target bearer ("!8c488501",
+	//               "KK7XYZ-9", a 32-hex LXMF hash)
+	//
+	// An empty destination keeps today's behaviour for rules already in a
+	// database, which is why the default is '' and not 'reply'. [MESHSAT-1908]
+}
+
+// v92 adds two columns to access_rules. ALTER TABLE ADD COLUMN has no "if not
+// exists" in SQLite and errors on a duplicate, so this migration is a function:
+// a database that already carries either column (restored from a later backup,
+// or a file a previous attempt half-upgraded) gets the missing one and no
+// error. [MESHSAT-1908]
+func migrateRulesAddressing(db *DB) error {
+	for _, c := range []struct{ name, ddl string }{
+		{"source_contact_id", `ALTER TABLE access_rules ADD COLUMN source_contact_id TEXT NOT NULL DEFAULT ''`},
+		{"destination", `ALTER TABLE access_rules ADD COLUMN destination TEXT NOT NULL DEFAULT ''`},
+	} {
+		var have int
+		if err := db.Get(&have, `SELECT COUNT(*) FROM pragma_table_info('access_rules') WHERE name = ?`, c.name); err != nil {
+			return fmt.Errorf("read access_rules.%s: %w", c.name, err)
+		}
+		if have > 0 {
+			continue
+		}
+		if _, err := db.Exec(c.ddl); err != nil {
+			return fmt.Errorf("add access_rules.%s: %w", c.name, err)
+		}
+	}
+	return nil
 }
 
 // postMigration is what a migration needs to know that its SQL cannot see:
@@ -2039,6 +2086,8 @@ var migrations = []string{
 var postMigration = map[int]func(db *DB, from int) error{
 	// v81: every LXMF row of no intent gets its mid once. [MESHSAT-1641]
 	81: func(db *DB, from int) error { return db.backfillDeliveryMids() },
+	// v92: idempotent because ALTER TABLE ADD COLUMN cannot be. [MESHSAT-1908]
+	92: func(db *DB, from int) error { return migrateRulesAddressing(db) },
 	// v79: a ledger whose tables (v62) were made in this same start has no
 	// history a prune could have lost. [MESHSAT-1584]
 	79: func(db *DB, from int) error {

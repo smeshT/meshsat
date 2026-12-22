@@ -32,14 +32,24 @@ type ObjectGroup struct {
 
 // AccessRule represents a directional filtering/forwarding rule bound to an interface.
 type AccessRule struct {
-	ID                 int64   `db:"id" json:"id"`
-	InterfaceID        string  `db:"interface_id" json:"interface_id"`
-	Direction          string  `db:"direction" json:"direction"`
-	Priority           int     `db:"priority" json:"priority"`
-	Name               string  `db:"name" json:"name"`
-	Enabled            bool    `db:"enabled" json:"enabled"`
-	Action             string  `db:"action" json:"action"`
-	ForwardTo          string  `db:"forward_to" json:"forward_to"`
+	ID          int64  `db:"id" json:"id"`
+	InterfaceID string `db:"interface_id" json:"interface_id"`
+	Direction   string `db:"direction" json:"direction"`
+	Priority    int    `db:"priority" json:"priority"`
+	Name        string `db:"name" json:"name"`
+	Enabled     bool   `db:"enabled" json:"enabled"`
+	Action      string `db:"action" json:"action"`
+	ForwardTo   string `db:"forward_to" json:"forward_to"`
+	// SourceContactID names the directory contact this rule is for: it
+	// matches when the inbound sender is one of that contact's addresses,
+	// on any bearer. Empty means no contact filter, which is every rule
+	// written before v92. [MESHSAT-1908]
+	SourceContactID string `db:"source_contact_id" json:"source_contact_id,omitempty"`
+	// Destination says where the forwarded copy goes: "reply" (the sender of
+	// the message being forwarded), "broadcast" (no address), or a literal
+	// address on the target bearer. Empty keeps the behaviour of rules
+	// written before v92. [MESHSAT-1908]
+	Destination        string  `db:"destination" json:"destination,omitempty"`
 	Filters            string  `db:"filters" json:"filters"`
 	FilterNodeGroup    *string `db:"filter_node_group" json:"filter_node_group,omitempty"`
 	FilterSenderGroup  *string `db:"filter_sender_group" json:"filter_sender_group,omitempty"`

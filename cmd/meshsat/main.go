@@ -599,6 +599,22 @@ func main() {
 	if err := accessEval.ReloadFromDB(); err != nil {
 		log.Warn().Err(err).Msg("failed to load access rules (table may not exist yet)")
 	}
+	// A rule that names a contact matches the message from any of that
+	// contact's addresses, on any bearer, so the evaluator needs the
+	// directory the send path already resolves through. [MESHSAT-1908]
+	accessEval.SetContactAddresses(func(contactID string) ([]string, bool) {
+		c, err := directory.NewSQLStore(db.DB).Resolve(context.Background(), contactID)
+		if err != nil || c == nil {
+			return nil, false
+		}
+		out := make([]string, 0, len(c.Addresses))
+		for _, a := range c.Addresses {
+			if a.Value != "" {
+				out = append(out, a.Value)
+			}
+		}
+		return out, true
+	})
 
 	// Processor
 	proc := engine.NewProcessor(db, mesh)
