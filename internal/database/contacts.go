@@ -2,7 +2,6 @@ package database
 
 import (
 	"fmt"
-	"strings"
 )
 
 // Contact represents a unified contact entity (person, hub, or device).
@@ -504,52 +503,4 @@ func (c *Contact) HasEncryptedAddress() bool {
 		}
 	}
 	return false
-}
-
-// UpsertMeshtasticContact records a node the mesh told us about, keyed on its
-// address so a rebroadcast refreshes the row instead of duplicating it.
-//
-// A Meshtastic node publishes its own identity in a NODEINFO_APP packet: long
-// name, short name, hardware model, role. Nothing wrote those into the address
-// book, so a node heard every minute stayed anonymous and an LXMF client had
-// no address to reach it at. The node id is carried verbatim (!7a0f27fd):
-// that is the form the mesh uses and the form the send path expects.
-// [MESHSAT-1908]
-func (db *DB) UpsertMeshtasticContact(nodeID, longName, shortName string) (int64, error) {
-	if nodeID == "" {
-		return 0, fmt.Errorf("meshtastic contact: node id required")
-	}
-	// A node that has not set a name still has to be reachable: fall back to
-	// the id rather than insert an empty display name the UI cannot show.
-	name := strings.TrimSpace(longName)
-	if name == "" {
-		name = strings.TrimSpace(shortName)
-	}
-	if name == "" {
-		name = nodeID
-	}
-
-	contactID, err := db.ResolveContact("meshtastic", nodeID)
-	if err == nil && contactID != nil {
-		// Rename only: the address and its flags belong to the operator.
-		if contactID.DisplayName != name {
-			if uerr := db.UpdateContact(contactID.ID, name, contactID.Notes); uerr != nil {
-				return contactID.ID, uerr
-			}
-		}
-		if shortName != "" {
-			_, _ = db.Exec("UPDATE contact_addresses SET label = ? WHERE type = ? AND address = ? AND label != ?",
-				shortName, "meshtastic", nodeID, shortName)
-		}
-		return contactID.ID, nil
-	}
-
-	id, err := db.CreateContact(name, "")
-	if err != nil {
-		return 0, err
-	}
-	if _, err := db.AddContactAddress(id, "meshtastic", nodeID, shortName, "", true, false); err != nil {
-		return id, err
-	}
-	return id, nil
 }

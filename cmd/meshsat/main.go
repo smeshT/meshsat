@@ -2132,6 +2132,12 @@ func main() {
 			// [MESHSAT-544 / S2-01]
 			dispatcher.SetRecipientResolver(dirStore)
 			log.Info().Msg("dispatcher: recipient resolver wired")
+			// A node that announces itself becomes a contact the operator
+			// can send to by name. Written through the same store the send
+			// path resolves, so the row is one send-to-contact can use and
+			// not merely a name in a list. [MESHSAT-1908]
+			proc.SetMeshContacts(&engine.DirectoryMeshContacts{Store: dirStore})
+			log.Info().Msg("mesh contacts: node announcements recorded in the directory")
 			// A policy row naming a strategy the bridge does not implement
 			// is used as legacy compatibility; say so once at start (r3
 			// D12; GET /api/directory/policies?unsupported=1). [MESHSAT-1584]

@@ -21,9 +21,9 @@ import (
 // and the reconnect loop stay in the interface; Forward only asks that
 // interface to send. [MESHSAT-1901]
 type RadioGateway struct {
-	id     string
+	id       string
 	callsign string
-	iface  *routing.ReticulumInterface
+	iface    *routing.ReticulumInterface
 }
 
 // NewRadioGateway wraps a registry interface as a delivery target. callsign is
@@ -98,7 +98,7 @@ func (g *RadioGateway) Forward(ctx context.Context, msg *transport.MeshMessage) 
 // Start and Stop do nothing: the interface owns the connection and its
 // lifecycle. Present to satisfy Gateway.
 func (g *RadioGateway) Start(ctx context.Context) error { return nil }
-func (g *RadioGateway) Stop() error                    { return nil }
+func (g *RadioGateway) Stop() error                     { return nil }
 
 // Enqueue is Forward without a caller waiting; the delivery worker uses
 // Forward, so this exists only to satisfy Gateway.

@@ -52,11 +52,16 @@ type Processor struct {
 	// a frame carries. Nil = none. [MESHSAT-1650]
 	hop atomic.Pointer[hopSink]
 	// geofence checks every mesh position against the zones. [MESHSAT-1414]
-	geofence   *GeofenceMonitor
-	db         *database.DB
-	mesh       transport.MeshTransport
-	gwProv     GatewayProvider            // dynamic provider (gateway manager)
-	dedup      *dedup.Deduplicator        // composite-key deduplication
+	geofence *GeofenceMonitor
+	db       *database.DB
+	mesh     transport.MeshTransport
+	gwProv   GatewayProvider     // dynamic provider (gateway manager)
+	dedup    *dedup.Deduplicator // composite-key deduplication
+	// meshContacts records a node that announced itself in the address book.
+	// Injected rather than reached for, so the engine does not import the
+	// directory store and a test can watch the write. [MESHSAT-1908]
+	meshContacts MeshContactWriter
+
 	dispatcher *Dispatcher                // v0.2.0 delivery fan-out
 	subs       []chan transport.MeshEvent // SSE re-broadcast subscribers
 	subsMu     sync.RWMutex
@@ -691,12 +696,12 @@ func (p *Processor) handleMessage(event transport.MeshEvent) {
 	// in the address book so a phone's LXMF client can DM it by name and the
 	// send path has a !nodeid to put on the wire. Only radio traffic: a node
 	// heard through a gateway was not heard by this radio. [MESHSAT-1908]
-	if msg.User != nil && msg.PortNum == transport.PortNumNodeInfo {
+	if msg.User != nil && msg.PortNum == transport.PortNumNodeInfo && p.meshContacts != nil {
 		nodeID := fmt.Sprintf("!%08x", msg.From)
 		if msg.User.ID != "" {
 			nodeID = msg.User.ID
 		}
-		if _, cerr := p.db.UpsertMeshtasticContact(nodeID, msg.User.LongName, msg.User.ShortName); cerr != nil {
+		if cerr := p.meshContacts.RecordNode(context.Background(), nodeID, msg.User.LongName, msg.User.ShortName); cerr != nil {
 			log.Warn().Err(cerr).Str("node", nodeID).Msg("failed to record meshtastic contact")
 		} else {
 			log.Debug().Str("node", nodeID).Str("name", msg.User.LongName).Msg("meshtastic contact recorded")
@@ -1589,6 +1594,12 @@ func (p *Processor) pruneRelayDedup() {
 
 // Emit broadcasts a synthetic event to all SSE subscribers.
 // Used by the processor to emit gateway operation events (rule matches, forwards, relays).
+// SetMeshContacts installs the address-book writer a node's own NODEINFO
+// announcement is recorded through. Nil disables it. [MESHSAT-1908]
+func (p *Processor) SetMeshContacts(w MeshContactWriter) {
+	p.meshContacts = w
+}
+
 func (p *Processor) Emit(event transport.MeshEvent) {
 	p.broadcast(event)
 }
