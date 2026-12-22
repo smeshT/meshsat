@@ -46,6 +46,10 @@ type MeshNode struct {
 	IsFavorite      bool     `json:"is_favorite,omitempty"`
 	IsIgnored       bool     `json:"is_ignored,omitempty"`
 	IsLicensed      bool     `json:"is_licensed,omitempty"`
+	// Channel is the index this node was heard on. A send to this node goes
+	// out on the index it listens on; sending on another puts the packet on
+	// a slot the node holds no PSK for, and it never decrypts the message.
+	Channel uint32 `json:"channel,omitempty"`
 }
 
 // MeshMessage represents a decoded mesh packet.

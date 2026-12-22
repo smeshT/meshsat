@@ -1254,6 +1254,10 @@ func (t *DirectMeshTransport) handlePacket(pkt *ProtoMeshPacket) {
 	}
 	node.LastHeard = msg.RxTime
 	node.LastHeardStr = msg.Timestamp
+	// The index a packet arrived on is the index that node listens on, and
+	// it is the only one a reply to it can be decrypted on. Remembered here
+	// so a send to this node does not go out on our own slot instead.
+	node.Channel = pkt.Channel
 	if pkt.RxSNR != 0 {
 		node.SNR = pkt.RxSNR
 	}
@@ -1588,6 +1592,24 @@ func (t *DirectMeshTransport) emitEvent(event MeshEvent) {
 // MeshTransport interface implementation
 // ============================================================================
 
+// sendChannel picks the channel index a send to `to` goes out on. A caller
+// that named one keeps it. A send addressed to one node goes out on the index
+// that node is heard on: the radio holds a PSK per index, and a packet on
+// another index is one the destination cannot decrypt, which is a message
+// that leaves the antenna and never arrives. A broadcast (to=0), an unknown
+// node and a caller that named an index all keep today's behaviour.
+func (t *DirectMeshTransport) sendChannel(to uint32, reqChannel int) uint32 {
+	if reqChannel != 0 || to == 0 {
+		return uint32(reqChannel)
+	}
+	t.nodesMu.RLock()
+	defer t.nodesMu.RUnlock()
+	if n, ok := t.nodes[to]; ok && n.Channel != 0 {
+		return n.Channel
+	}
+	return 0
+}
+
 func (t *DirectMeshTransport) SendMessage(ctx context.Context, req SendRequest) error {
 	var to uint32
 	if req.To != "" {
@@ -1598,7 +1620,7 @@ func (t *DirectMeshTransport) SendMessage(ctx context.Context, req SendRequest) 
 		to = uint32(n)
 	}
 
-	packet := buildTextMessage(req.Text, to, uint32(req.Channel))
+	packet := buildTextMessage(req.Text, to, t.sendChannel(to, req.Channel))
 	return t.sendPaced(ctx, int32(pb.PortNum_TEXT_MESSAGE_APP), buildToRadioPacket(packet))
 }
 
@@ -1645,7 +1667,7 @@ func (t *DirectMeshTransport) SendMessageWithID(ctx context.Context, req SendReq
 		}
 		to = uint32(n)
 	}
-	packet := buildTextMessageWithID(req.Text, to, uint32(req.Channel), id)
+	packet := buildTextMessageWithID(req.Text, to, t.sendChannel(to, req.Channel), id)
 	if packet == nil {
 		return fmt.Errorf("%w: could not encode the packet", ErrNotSubmitted)
 	}
@@ -1680,7 +1702,7 @@ func (t *DirectMeshTransport) SendRaw(ctx context.Context, req RawRequest) error
 		return fmt.Errorf("invalid base64 payload: %w", err)
 	}
 
-	packet := buildRawPacket(payload, req.PortNum, to, uint32(req.Channel), req.WantAck)
+	packet := buildRawPacket(payload, req.PortNum, to, t.sendChannel(to, req.Channel), req.WantAck)
 	return t.sendPaced(ctx, int32(req.PortNum), buildToRadioPacket(packet))
 }
 
