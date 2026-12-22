@@ -1384,6 +1384,10 @@ func main() {
 	// discovery keep working during the migration. [MESHSAT-1348]
 	var rnsStack *rnsstack.Stack
 	if routingID != nil && ifaceReg != nil && cfg.RNSEnabled {
+		// A peer that announces lxmf.delivery becomes a contact; the name hash
+		// is the aspect to match, computed once rather than per announce.
+		lxmfNameHash := reticulum.ComputeNameHash(lxmf.DeliveryName)
+		lxmfContacts := &engine.DirectoryLXMFContacts{Store: directory.NewSQLStore(db.DB)}
 		st, rErr := rnsstack.Build(ctx, rnsstack.Config{
 			Identity:         routingID,
 			Registry:         ifaceReg,
@@ -1414,6 +1418,19 @@ func main() {
 				}
 				if transportNode != nil {
 					transportNode.ProcessAnnounce(legacy, iface)
+				}
+				// A peer announcing lxmf.delivery becomes a contact the
+				// operator can name, the way a Meshtastic node announcing
+				// NODEINFO_APP does. Only that aspect: any other destined
+				// to be messaged by name would be an address with no
+				// client behind it. [MESHSAT-1908]
+				if ann.NameHash == lxmfNameHash {
+					name := lxmf.ParseAnnounceAppData(ann.AppData).DisplayName
+					go func(dest, dn string) {
+						if err := lxmfContacts.RecordPeer(context.Background(), dest, dn); err != nil {
+							log.Debug().Err(err).Str("dest", dest).Msg("lxmf contact: announce not recorded")
+						}
+					}(hex.EncodeToString(ann.DestHash[:]), name)
 				}
 			},
 		})
