@@ -274,7 +274,6 @@ const canSaveRule = computed(() => {
 async function saveRule() {
   if (!canSaveRule.value) return
   const filters = {}
-  const filters = {}
   // Inline filters (direct node/portnum pickers)
   if (ruleForm.value.nodes && ruleForm.value.nodes.length > 0) filters.nodes = JSON.stringify(ruleForm.value.nodes)
   if (ruleForm.value.portnums && ruleForm.value.portnums.length > 0) filters.portnums = JSON.stringify(ruleForm.value.portnums)
