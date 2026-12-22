@@ -28,49 +28,39 @@ type DirectoryMeshContacts struct {
 	Store directory.Store
 }
 
-// RecordNode keys the node on (MESHTASTIC, !nodeid). A node that keeps
-// announcing refreshes one row instead of accumulating duplicates, and a
-// rename follows the node without disturbing the operator's own changes to
-// the primary address.
+// RecordNode refreshes the address row of a node the operator has already
+// made a contact of, and does nothing for a node nobody has named.
+//
+// A NODEINFO_APP proves a radio exists, not whose it is. Creating a contact
+// per announcing node fills the address book with devices wearing their own
+// names, which is how "sjmesht" and a person called Jack end up as two
+// entries the operator has to merge by hand. A known address is refreshed
+// here; an unknown one is left for /api/directory/unassigned, where the
+// operator decides whether it is a person, a second address of an existing
+// person, or nothing. [MESHSAT-1908]
 func (w *DirectoryMeshContacts) RecordNode(ctx context.Context, nodeID, longName, shortName string) error {
 	if w == nil || w.Store == nil || nodeID == "" {
 		return nil
 	}
 
-	// A node that has not set a name is still reachable: fall back to the id
-	// rather than store an empty display name the address book cannot show.
+	existing, err := w.Store.FindByAddress(ctx, directory.KindMeshtastic, nodeID)
+	if err != nil || existing == nil {
+		// Heard, not named: a candidate, not a contact.
+		return nil
+	}
 	name := strings.TrimSpace(longName)
 	if name == "" {
 		name = strings.TrimSpace(shortName)
 	}
 	if name == "" {
-		name = nodeID
-	}
-
-	existing, err := w.Store.FindByAddress(ctx, directory.KindMeshtastic, nodeID)
-	if err == nil && existing != nil {
-		// Rename only. The address row belongs to the operator once it
-		// exists: its label, rank and verified flag are theirs to set.
-		if existing.DisplayName != name {
-			existing.DisplayName = name
-			return w.Store.UpdateContact(ctx, existing)
-		}
 		return nil
 	}
-
-	c := &directory.Contact{
-		DisplayName: name,
-		Notes:       "",
-		Origin:      directory.OriginLocal,
+	for i := range existing.Addresses {
+		a := &existing.Addresses[i]
+		if a.Kind == directory.KindMeshtastic && a.Value == nodeID && a.Label != name {
+			a.Label = name
+			return w.Store.UpdateAddress(ctx, a)
+		}
 	}
-	if cerr := w.Store.CreateContact(ctx, c); cerr != nil {
-		return cerr
-	}
-	return w.Store.AddAddress(ctx, &directory.Address{
-		ContactID:   c.ID,
-		Kind:        directory.KindMeshtastic,
-		Value:       nodeID,
-		Label:       shortName,
-		PrimaryRank: 0, // 0 is the highest rank: the only address this has
-	})
+	return nil
 }

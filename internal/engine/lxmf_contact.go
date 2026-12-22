@@ -29,10 +29,16 @@ type DirectoryLXMFContacts struct {
 	Store directory.Store
 }
 
-// RecordPeer keys the peer on (RETICULUM, <32-hex hash>). A peer that keeps
-// announcing refreshes one row instead of accumulating duplicates, and a
-// rename follows the peer without disturbing the operator's own changes to
-// the address row.
+// RecordPeer refreshes the address row of a peer the operator has already
+// made a contact of, and does nothing for a peer nobody has named.
+//
+// An announce proves a machine exists. It does not say who owns it: the
+// display name is the peer's own label, and two peers that are one person
+// (an LXMF client and a mesh node on the same desk) would become two people
+// in the address book, each with the name of a device. So an announce is
+// evidence, not identity: a known address is refreshed, an unknown one is
+// left for /api/directory/unassigned to list, where the operator attaches it
+// to a contact or ignores it. [MESHSAT-1908]
 func (w *DirectoryLXMFContacts) RecordPeer(ctx context.Context, destHash, displayName string) error {
 	if w == nil || w.Store == nil {
 		return nil
@@ -42,35 +48,23 @@ func (w *DirectoryLXMFContacts) RecordPeer(ctx context.Context, destHash, displa
 		return nil // not an LXMF destination hash: nothing to key on
 	}
 
-	// A peer that announces without a name is still reachable. The hash's
-	// first eight characters name it the way the path table does, which is
-	// what an operator watching announces would recognise.
-	name := strings.TrimSpace(displayName)
-	if name == "" {
-		name = dest[:8]
-	}
-
 	existing, err := w.Store.FindByAddress(ctx, directory.KindReticulum, dest)
-	if err == nil && existing != nil {
-		if existing.DisplayName != name {
-			existing.DisplayName = name
-			return w.Store.UpdateContact(ctx, existing)
-		}
+	if err != nil || existing == nil {
+		// Heard, not named: a candidate, not a contact.
 		return nil
 	}
-
-	c := &directory.Contact{
-		DisplayName: name,
-		Origin:      directory.OriginLocal,
+	// The contact exists and its name is the operator's. Record what the
+	// peer calls itself on its own address row, where it belongs.
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		return nil
 	}
-	if cerr := w.Store.CreateContact(ctx, c); cerr != nil {
-		return cerr
+	for i := range existing.Addresses {
+		a := &existing.Addresses[i]
+		if a.Kind == directory.KindReticulum && a.Value == dest && a.Label != name {
+			a.Label = name
+			return w.Store.UpdateAddress(ctx, a)
+		}
 	}
-	return w.Store.AddAddress(ctx, &directory.Address{
-		ContactID:   c.ID,
-		Kind:        directory.KindReticulum,
-		Value:       dest,
-		Label:       "",
-		PrimaryRank: 0, // 0 is the highest rank: the only address this has
-	})
+	return nil
 }

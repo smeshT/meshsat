@@ -24,6 +24,31 @@ type unassignedAddress struct {
 // [MESHSAT-1908]
 func (s *Server) handleListUnassigned(w http.ResponseWriter, r *http.Request) {
 	out := []unassignedAddress{}
+	// Meshtastic nodes: a NODEINFO_APP is the same evidence as an LXMF
+	// announce, and the operator promotes them the same way.
+	if s.mesh != nil {
+		store := directory.NewSQLStore(s.db.DB)
+		if nodes, err := s.mesh.GetNodes(r.Context()); err == nil {
+			for _, n := range nodes {
+				if n.UserID == "" {
+					continue
+				}
+				if c, cerr := store.FindByAddress(r.Context(), directory.KindMeshtastic, n.UserID); cerr == nil && c != nil {
+					continue
+				}
+				name := n.LongName
+				if name == "" {
+					name = n.ShortName
+				}
+				out = append(out, unassignedAddress{
+					Kind:        string(directory.KindMeshtastic),
+					Value:       n.UserID,
+					DisplayName: name,
+					LastSeen:    n.LastHeardStr,
+				})
+			}
+		}
+	}
 	if s.lxmfRouter != nil {
 		store := directory.NewSQLStore(s.db.DB)
 		for _, p := range s.lxmfRouter.Peers() {

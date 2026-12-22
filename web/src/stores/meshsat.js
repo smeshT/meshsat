@@ -1174,6 +1174,17 @@ export const useMeshsatStore = defineStore('meshsat', () => {
     } catch (e) { error.value = e.message }
   }
 
+  // Heard but not named: an announce proves a machine exists, not who owns
+  // it. These are the candidates an operator attaches to a contact, so the
+  // address book is names they gave, never device names that appeared.
+  // [MESHSAT-1908]
+  const unassigned = ref([])
+  async function fetchUnassigned() {
+    try {
+      unassigned.value = await api.get('/directory/unassigned')
+    } catch (e) { error.value = e.message }
+  }
+
   async function createContact(payload) {
     error.value = null
     try {
@@ -2011,7 +2022,8 @@ export const useMeshsatStore = defineStore('meshsat', () => {
     oobPeers, oobLog, oobConfig, oobTargets, oobAgent,
     fetchOOBConfig, setOOBConfig, fetchOOBPeers, createOOBPeer, updateOOBPeer, deleteOOBPeer,
     issueOOBBundle, exportOOBPeerKey, sendOOB, fetchOOBLog, fetchOOBTargets, fetchOOBAgent,
-    contacts, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
+    contacts,
+    unassigned, fetchUnassigned, activeConversation, fetchContacts, createContact, updateContact, deleteContact,
     addContactAddress, updateContactAddress, deleteContactAddress, fetchConversation,
     deliveries, deliveryStats, fetchDeliveries, fetchDeliveryStats, cancelDelivery, retryDelivery, fetchMessageDeliveries,
     topology, fetchTopology,

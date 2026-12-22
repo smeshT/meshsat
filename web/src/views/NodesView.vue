@@ -22,6 +22,27 @@ const activeContactId = ref(null) // selected contact for conversation view
 const conversationMessages = ref([])
 const convLoading = ref(false)
 const showAddAddress = ref(false)
+// The heard-nodes panel: candidates to attach, instead of pasting a hash.
+const showHeard = ref(false)
+const heardCandidates = computed(() => (store.unassigned || []))
+async function openHeard() {
+  showHeard.value = !showHeard.value
+  if (showHeard.value) await store.fetchUnassigned()
+}
+// Attaching is the whole point: a heard machine becomes one address of a
+// person the operator named. [MESHSAT-1908]
+async function attachHeard(u) {
+  try {
+    await store.addContactAddress(activeContact.value.id, {
+      kind: u.kind,
+      value: u.value,
+      label: u.display_name || '',
+      primary_rank: 1
+    })
+    showHeard.value = false
+    await store.fetchUnassigned()
+  } catch { /* store error */ }
+}
 // The directory's address shape: a kind, a value, a label, and a rank
 // that says which address to prefer. Keys live on the contact, not the
 // address, so there is no key field here. [MESHSAT-1908]
@@ -411,6 +432,33 @@ onUnmounted(() => { if (nowTimer) clearInterval(nowTimer) })
           <button @click="openAddAddress(activeContact.id)" class="px-2 py-1 text-[10px] rounded bg-gray-800/50 text-teal-400/90 hover:text-teal-400 border border-dashed border-gray-700/40 hover:border-teal-600/30 transition-colors">
             + Address
           </button>
+          <button @click="openHeard" class="px-2 py-1 text-[10px] rounded bg-gray-800/50 text-violet-300/90 hover:text-violet-300 border border-dashed border-gray-700/40 hover:border-violet-600/30 transition-colors">
+            Attach heard node ({{ heardCandidates.length }})
+          </button>
+        </div>
+
+        <!-- Heard nodes: announce-derived candidates, attachable to this
+             contact. An announce is evidence of a machine, not of a person,
+             so nothing here is a contact until it is attached. -->
+        <div v-if="showHeard" class="bg-gray-800/50 rounded-lg border border-violet-700/30 p-3 mb-3 shrink-0">
+          <div class="text-[10px] text-gray-400 mb-2">
+            Heard but not named. Attaching makes it one address of
+            <span class="text-gray-200">{{ activeContact.display_name }}</span>.
+          </div>
+          <div v-if="!heardCandidates.length" class="text-[10px] text-gray-600 italic">
+            Nothing heard that is not already somebody's address.
+          </div>
+          <div v-else class="flex flex-col gap-1 max-h-48 overflow-y-auto">
+            <button v-for="u in heardCandidates" :key="u.kind + u.value"
+              @click="attachHeard(u)"
+              class="flex items-center gap-2 px-2 py-1 rounded bg-gray-900/60 border border-gray-700/40 hover:border-violet-600/40 text-left">
+              <span class="font-mono text-[9px] px-1 py-px rounded shrink-0" :class="transportBadge(u.kind)">{{ u.kind }}</span>
+              <span class="text-[11px] text-gray-200 truncate">{{ u.display_name || u.value }}</span>
+              <span class="font-mono text-[9px] text-gray-500 truncate">{{ u.value }}</span>
+              <span v-if="u.hops" class="text-[9px] text-gray-600 shrink-0">{{ u.hops }} hop</span>
+              <span class="ml-auto text-[10px] text-violet-300 shrink-0">attach</span>
+            </button>
+          </div>
         </div>
 
         <!-- Address form (inline) -->

@@ -21,59 +21,56 @@ func meshTestDB(t *testing.T) *database.DB {
 	return db
 }
 
-func TestRecordNodeUpsertsDirectoryContact(t *testing.T) {
+// A NODEINFO_APP proves a radio exists, not whose it is. An unknown node
+// must not become a contact: that is how the address book fills with devices
+// wearing their own names, which the operator then has to merge by hand.
+// [MESHSAT-1908]
+func TestRecordNodeDoesNotCreateAContact(t *testing.T) {
 	db := meshTestDB(t)
 	w := &DirectoryMeshContacts{Store: directory.NewSQLStore(db.DB)}
 	ctx := context.Background()
 
 	if err := w.RecordNode(ctx, "!750f27fd", "Node B", "B"); err != nil {
-		t.Fatalf("first record: %v", err)
+		t.Fatalf("record: %v", err)
 	}
 
 	store := directory.NewSQLStore(db.DB)
-	c, err := store.FindByAddress(ctx, directory.KindMeshtastic, "!750f27fd")
-	if err != nil {
-		t.Fatalf("the node is not resolvable by address: %v", err)
+	if c, err := store.FindByAddress(ctx, directory.KindMeshtastic, "!750f27fd"); err == nil && c != nil {
+		t.Fatalf("an unknown node became contact %q", c.DisplayName)
 	}
-	if c.DisplayName != "Node B" {
-		t.Errorf("display name %q, want %q", c.DisplayName, "Node B")
-	}
-	if len(c.Addresses) != 1 {
-		t.Fatalf("%d addresses, want 1", len(c.Addresses))
-	}
-	if c.Addresses[0].Kind != directory.KindMeshtastic || c.Addresses[0].Value != "!750f27fd" {
-		t.Errorf("address %+v, want kind MESHTASTIC value !750f27fd", c.Addresses[0])
-	}
-	if c.Addresses[0].Label != "B" {
-		t.Errorf("label %q, want the short name", c.Addresses[0].Label)
+	if all, _ := store.ListContacts(ctx, directory.ContactFilter{}); len(all) != 0 {
+		t.Fatalf("%d contacts created from an announce", len(all))
 	}
 
-	// Same node announcing again with a new name: one contact, renamed.
+	// Attached by the operator, then the node announces a new name: the
+	// label on the address follows, the contact's name does not.
+	jack := &directory.Contact{DisplayName: "Jack", Origin: directory.OriginLocal}
+	if err := store.CreateContact(ctx, jack); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddAddress(ctx, &directory.Address{
+		ContactID: jack.ID, Kind: directory.KindMeshtastic, Value: "!750f27fd",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.RecordNode(ctx, "!750f27fd", "Node B renamed", "BR"); err != nil {
 		t.Fatalf("second record: %v", err)
 	}
-	c2, err := store.FindByAddress(ctx, directory.KindMeshtastic, "!750f27fd")
+	got, err := store.Resolve(ctx, jack.ID)
 	if err != nil {
-		t.Fatalf("resolve after rename: %v", err)
+		t.Fatalf("resolve after announce: %v", err)
 	}
-	if c2.ID != c.ID {
-		t.Errorf("the second announcement created contact %s, want the existing %s", c2.ID, c.ID)
+	if got.DisplayName != "Jack" {
+		t.Errorf("the contact was renamed to %q", got.DisplayName)
 	}
-	if c2.DisplayName != "Node B renamed" {
-		t.Errorf("rename did not take: %q", c2.DisplayName)
-	}
-
-	// Two different nodes are two contacts.
-	if err := w.RecordNode(ctx, "!a35b5ecc", "Tower", "TWR"); err != nil {
-		t.Fatalf("third record: %v", err)
-	}
-	if _, err := store.FindByAddress(ctx, directory.KindMeshtastic, "!a35b5ecc"); err != nil {
-		t.Errorf("second node not recorded: %v", err)
+	if got.Addresses[0].Label != "Node B renamed" {
+		t.Errorf("label %q, want the announced long name", got.Addresses[0].Label)
 	}
 }
 
-// A node with no name set is still addressable.
-func TestRecordNodeFallsBackToID(t *testing.T) {
+// A nameless node is not a candidate either: there is nothing to show the
+// operator, and inventing the id as a person is the thing this avoids.
+func TestRecordNodeWithoutANameRecordsNothing(t *testing.T) {
 	db := meshTestDB(t)
 	w := &DirectoryMeshContacts{Store: directory.NewSQLStore(db.DB)}
 	ctx := context.Background()
@@ -81,12 +78,8 @@ func TestRecordNodeFallsBackToID(t *testing.T) {
 	if err := w.RecordNode(ctx, "!0000beef", "", ""); err != nil {
 		t.Fatalf("record: %v", err)
 	}
-	c, err := directory.NewSQLStore(db.DB).FindByAddress(ctx, directory.KindMeshtastic, "!0000beef")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if c.DisplayName != "!0000beef" {
-		t.Errorf("display name %q, want the node id", c.DisplayName)
+	if c, err := directory.NewSQLStore(db.DB).FindByAddress(ctx, directory.KindMeshtastic, "!0000beef"); err == nil && c != nil {
+		t.Fatalf("a nameless node became contact %q", c.DisplayName)
 	}
 }
 
