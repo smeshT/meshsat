@@ -125,6 +125,36 @@ func FilterUnownedPorts(ports []string) []string {
 	return out
 }
 
+// FilterUnownedPortsFor drops every port that belongs to a device other than
+// owner. A scanner passes the role it is scanning for, so a port the
+// supervisor reserved for that role stays a candidate.
+//
+// FilterUnownedPorts is the anonymous form and drops every owned port, which
+// is right for a scanner with no role to name. It is wrong for the Meshtastic
+// scan: the supervisor reserves the Meshtastic radio's port under the role
+// "meshtastic", so the anonymous filter removed the only port the scan was
+// looking for, and direct_mesh then refused the RNode's port instead. The
+// result was an interface that scanned, found nothing, and retried every two
+// minutes while its own radio sat reserved and unopened. [MESHSAT-1265]
+func FilterUnownedPortsFor(ports []string, owner string) []string {
+	portGuard.mu.RLock()
+	n := len(portGuard.owners)
+	portGuard.mu.RUnlock()
+	if n == 0 || owner == "" {
+		return ports
+	}
+	out := make([]string, 0, len(ports))
+	for _, p := range ports {
+		if o := PortOwner(p); o != "" && o != owner {
+			log.Debug().Str("port", p).Str("owner", o).
+				Msg("port guard: candidate skipped, the port belongs to another device")
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // guardProbe is the backstop every serial probe calls before it opens a
 // port. It returns true when the probe must not run. A scanner that
 // filtered its candidates never reaches this, so a Warn here means a caller

@@ -210,3 +210,27 @@ func TestDeviceSupervisor_ExcludePortReserves(t *testing.T) {
 		t.Fatal("an excluded port is available to the zigbee gateway")
 	}
 }
+
+// TestPortGuard_FilterKeepsOwnRole: a scanner that names its role keeps the
+// port reserved for that role, which is what makes the Meshtastic scan able
+// to find the radio its own supervisor reserved. The anonymous form still
+// drops it. [MESHSAT-1265]
+func TestPortGuard_FilterKeepsOwnRole(t *testing.T) {
+	clearPortGuard()
+	defer clearPortGuard()
+
+	ports := []string{"/dev/ttyACM0", "/dev/ttyACM1"}
+	ReservePort("/dev/ttyACM0", string(RoleMeshtastic))
+	ReservePort("/dev/ttyACM1", string(RoleRNode))
+
+	got := FilterUnownedPortsFor(ports, string(RoleMeshtastic))
+	if len(got) != 1 || got[0] != "/dev/ttyACM0" {
+		t.Fatalf("kept = %v, want [/dev/ttyACM0]", got)
+	}
+	if anon := FilterUnownedPorts(ports); len(anon) != 0 {
+		t.Fatalf("anonymous filter kept %v, want none", anon)
+	}
+	if none := FilterUnownedPortsFor(ports, ""); len(none) != 2 {
+		t.Fatalf("no role kept %v, want both ports", none)
+	}
+}

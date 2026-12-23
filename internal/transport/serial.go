@@ -553,8 +553,11 @@ func autoDetectMeshtastic() string {
 	}
 	// Ports that belong to another device are not candidates for any pass:
 	// pass 2 ZNP-probes an ambiguous CP210x and pass 3 wakes an ACM. [MESHSAT-1265]
-	acmPorts = FilterUnownedPorts(acmPorts)
-	usbPorts = FilterUnownedPorts(usbPorts)
+	// Keep a port reserved for the Meshtastic role: the supervisor reserves
+	// the radio's own port under that role, and the anonymous filter would
+	// remove it from the only scan that should open it. [MESHSAT-1265]
+	acmPorts = FilterUnownedPortsFor(acmPorts, string(RoleMeshtastic))
+	usbPorts = FilterUnownedPortsFor(usbPorts, string(RoleMeshtastic))
 	allPorts := append(acmPorts, usbPorts...)
 
 	// Pass 1: Unambiguous VID:PID match (Meshtastic-only, not shared with ZigBee/cellular)
