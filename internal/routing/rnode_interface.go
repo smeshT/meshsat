@@ -181,8 +181,21 @@ func (r *RNodeInterface) Stop() {
 	}
 }
 
+// rnodeMinBackoff and rnodeMaxBackoff bound the reconnect delay. Opening a
+// serial port asserts DTR, which resets an ESP32; retrying every five seconds
+// against a radio that is absent, or that rejects its configuration, resets it
+// five hundred times an hour. That storms the USB bus, and on a Pi 4's VL805 a
+// device resetting mid-enumeration can wedge the controller outright -- every
+// port on the box stops enumerating and only a rebind or a power cycle clears
+// it. A radio that is not there will not be there five seconds later either,
+// so the delay grows and stops at a minute. [MESHSAT-1349]
+const (
+	rnodeMinBackoff = 5 * time.Second
+	rnodeMaxBackoff = 60 * time.Second
+)
+
 func (r *RNodeInterface) run(ctx context.Context) {
-	backoff := 5 * time.Second
+	backoff := rnodeMinBackoff
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,6 +220,12 @@ func (r *RNodeInterface) run(ctx context.Context) {
 			case <-r.wake:
 			case <-time.After(backoff):
 			}
+			if backoff < rnodeMaxBackoff {
+				backoff *= 2
+				if backoff > rnodeMaxBackoff {
+					backoff = rnodeMaxBackoff
+				}
+			}
 			continue
 		}
 		r.mu.Lock()
@@ -215,6 +234,9 @@ func (r *RNodeInterface) run(ctx context.Context) {
 		r.lastErr = ""
 		r.lastOpen = time.Now()
 		r.mu.Unlock()
+		// A connection that succeeded earns a short delay again: the next
+		// failure is a new event, not a continuation of the old one.
+		backoff = rnodeMinBackoff
 		log.Info().Str("iface", r.cfg.Name).Str("port", r.Port()).Msg("rnode iface: online")
 		// Wait for a device error, then reopen.
 		select {
